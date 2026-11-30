@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Keep the image's `zstd` and `libzstd` on one version (#173). A 32-bit Steam dependency upgraded `libzstd` alone, so the `zstd` CLI refused every call with `incorrect library version`. dracut's `lsinitrd` decompresses the initramfs through `zstd -d`, so the disk build read an empty stream and reported `cpio: premature end of archive`. `build/common.sh` now repairs a version mismatch after the module steps, and `tests/verify-image.sh` asserts the pair and runs `zstd --version`. The #173 tolerance in `tests/vm/build-disk.sh` stays until a CI run builds the disk and passes the boot smoke.
+- Keep the image's `zstd` and `libzstd` on one version (#173). A 32-bit Steam dependency upgraded `libzstd` alone, so the `zstd` CLI refused every call with `incorrect library version`. dracut's `lsinitrd` decompresses the initramfs through `zstd -d`, so the disk build read an empty stream and reported `cpio: premature end of archive`. `build/common.sh` now repairs a version mismatch after the module steps, and `tests/verify-image.sh` asserts the pair and runs `zstd --version`.
+
+- Restore the boot proof on every disk build (#178). `Build disk` now runs `tests/vm/make-disk.sh` directly and `Boot smoke test` runs unconditionally, so a builder failure reds the `image` job instead of warning and skipping. Run 46080501349 is the evidence: the repaired image built `disk.qcow2` and the smoke reached `boot ok: greetd and a live greeter session are up`. `tests/vm/build-disk.sh` and `tests/test-disk-tolerance.sh` are deleted.
 
 - Path-filter the shared image job so docs-only PRs skip the expensive build; the job uses a job-level `if:` so a skipped job reports `skipped` (treated as success) and required checks do not deadlock. Consequence: a skipped `image` produces no artifact and `publish`/`verify`/`promote` cannot run for that commit. (#155)
 
