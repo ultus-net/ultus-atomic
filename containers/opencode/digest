@@ -1,9 +1,10 @@
-# The one digest the OpenCode workload runs.
+# The one digest the OpenCode workload runs. This file is authoritative.
 #
-# `opencode.service` carries it as a build-time default, because a unit needs a
-# value before any update path runs. `tests/vm/boot-smoke-server.sh` carries a
-# copy so its probe does not move under it. `tests/test-static.sh` fails unless
-# all three agree, so this line is the record and the other two are copies.
+# A unit cannot read a repository file at runtime, so `opencode.service` carries
+# the value as a build-time default, and `tests/vm/boot-smoke-server.sh` carries
+# its own copy so the probe does not move under it. `tests/test-static.sh` fails
+# unless both copies end in the digest below, which is the only way the copies
+# stay copies.
 #
 # The value is the last build of ghcr.io/ultus-net/devbox, which predates this
 # directory. #185 replaces both the name and the value when the image built

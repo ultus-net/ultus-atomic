@@ -79,7 +79,9 @@ RUN set -eux; \
       > /etc/containers/registries.conf.d/010-devbox.conf
 
 COPY toolchains.txt /tmp/toolchains.txt
-# Same unpinned dnf rule, and the unquoted list must word-split into arguments.
+# The toolchain list is an opt-in set for projects, so a version pin here would
+# freeze every project against one major. The unquoted list must word-split into
+# separate arguments.
 # hadolint ignore=DL3041,SC2086
 RUN set -eux; \
     pkgs="$(grep -vE '^[[:space:]]*(#|$)' /tmp/toolchains.txt | tr '\n' ' ')"; \
