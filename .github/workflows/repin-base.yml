@@ -56,7 +56,13 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          skopeo inspect --raw "docker://registry.fedoraproject.org/fedora-bootc:${{ steps.parse.outputs.tag }}@sha256:${{ steps.parse.outputs.digest }}" > /dev/null
+          # Skopeo rejects a reference carrying both a tag and a digest, so
+          # resolve the tag and compare it against the pin (run 46359520573).
+          resolved=$(skopeo inspect --format '{{.Digest}}' "docker://registry.fedoraproject.org/fedora-bootc:${{ steps.parse.outputs.tag }}")
+          if [[ "$resolved" != "sha256:${{ steps.parse.outputs.digest }}" ]]; then
+            echo "tag moved: pinned=sha256:${{ steps.parse.outputs.digest }} resolved=${resolved:-none}"
+            exit 1
+          fi
 
       - name: Resolved pin notice
         if: ${{ steps.inspect.outcome == 'success' }}
@@ -69,6 +75,11 @@ jobs:
         run: |
           set -euo pipefail
           new=$(skopeo inspect --format '{{.Digest}}' "docker://registry.fedoraproject.org/fedora-bootc:${{ steps.parse.outputs.tag }}")
+          # Fail closed: an unusable digest must never reach the sed rewrite.
+          if [[ ! "$new" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "registry returned no usable digest: '${new}'" >&2
+            exit 1
+          fi
           echo "new=$new" >> "$GITHUB_OUTPUT"
 
       - name: Fail probe on a dead pin when not allowed to apply
@@ -121,6 +132,7 @@ jobs:
           git -C "$repo_root" commit -F "$body_file"
 
           # Push using the job token; actions/checkout persisted no credentials.
-          git -C "$repo_root" push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" HEAD:refs/heads/${branch}
+          git -C "$repo_root" push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" "HEAD:refs/heads/${branch}"
 
-          gh pr create --title "$commit_msg_subject" --body-file "$body_file" --base main
+          # The checkout has no upstream, so gh cannot infer the head branch.
+          gh pr create --head "$branch" --title "$commit_msg_subject" --body-file "$body_file" --base main
