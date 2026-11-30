@@ -898,8 +898,8 @@ elif ! grep -qF "workflow_dispatch:" "$repin_workflow" || ! grep -qF "apply:" "$
 elif ! grep -qF "skopeo inspect --format '{{.Digest}}'" "$repin_workflow"; then
   echo "FAIL repin-base workflow does not resolve the tag digest with skopeo inspect --format '{{.Digest}}'" >&2
   failures=$((failures + 1))
-elif grep -qE '\$\{\{ steps\.parse\.outputs\.tag \}\}@sha256:' "$repin_workflow"; then
-  echo "FAIL repin-base workflow probes a tag+digest reference, which skopeo rejects (run 46359520573)" >&2
+elif grep -qE 'skopeo.*@sha256:' "$repin_workflow"; then
+  echo "FAIL repin-base workflow probes a digest reference; compare the tag's resolved digest instead (run 46359520573)" >&2
   failures=$((failures + 1))
 elif ! grep -qF 'gh pr create --head "$branch"' "$repin_workflow"; then
   echo "FAIL repin-base workflow opens its PR without --head, so gh aborts on a branch with no upstream (run 46359520573)" >&2
