@@ -293,35 +293,14 @@ jobs:
           retention-days: 14
 
       - name: Build disk
-        id: disk
-        # bootc-image-builder intermittently fails its manifest step with
-        # 'cpio: premature end of archive' on an initramfs that is byte-identical
-        # to the artifact and reads clean in the same builder (#173). tests/vm/
-        # build-disk.sh turns that one signature into exit 3, so it becomes a
-        # warning and skips the boot smoke; every other builder error keeps its
-        # status and still fails this step. The disk is disposable and nothing
-        # publishes it.
         run: |
-          # Record the runner filesystem state at the start of the disk build
-          # so future runs carry an explicit measurement for #173.
+          # Record the runner filesystem state at the start of the disk build.
           df -h / || true
           df -i / || true
           sudo podman load -i .cache/image.tar
-          set +e
-          sudo tests/vm/build-disk.sh localhost/ultus-atomic:ci "$GITHUB_WORKSPACE/output"
-          status=$?
-          set -e
-          if ((status == 0)); then
-            echo "built=yes" >> "$GITHUB_OUTPUT"
-          elif ((status == 3)); then
-            echo "::warning title=Disk build blocked by #173::the builder failed reading an initramfs that is byte-identical to the artifact; the boot smoke test did not run"
-            echo "built=no" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
+          sudo tests/vm/make-disk.sh localhost/ultus-atomic:ci "$GITHUB_WORKSPACE/output"
 
       - name: Boot smoke test
-        if: steps.disk.outputs.built == 'yes'
         # Hosted runners have no /dev/kvm and no host GPU, so this is TCG and
         # headless. It asserts the greeter session and the first-login units,
         # not rendered pixels. The graphical dogfood stays a local step.
