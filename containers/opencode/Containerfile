@@ -82,9 +82,14 @@ COPY toolchains.txt /tmp/toolchains.txt
 # The toolchain list is an opt-in set for projects, so a version pin here would
 # freeze every project against one major. The unquoted list must word-split into
 # separate arguments.
+#
+# The `|| true` is load-bearing: an all-comment list makes grep exit 1, and
+# `pipefail` turns that into a failed RUN that installs nothing. The `test`
+# keeps a missing file fatal rather than reading it as an empty list.
 # hadolint ignore=DL3041,SC2086
 RUN set -eux; \
-    pkgs="$(grep -vE '^[[:space:]]*(#|$)' /tmp/toolchains.txt | tr '\n' ' ')"; \
+    test -f /tmp/toolchains.txt; \
+    pkgs="$(grep -vE '^[[:space:]]*(#|$)' /tmp/toolchains.txt | tr '\n' ' ' || true)"; \
     if [ -n "${pkgs}" ]; then dnf install -y --setopt=install_weak_deps=False ${pkgs}; fi; \
     dnf clean all; \
     rm /tmp/toolchains.txt
