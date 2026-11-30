@@ -24,11 +24,16 @@ version=$("$runtime" run --rm "$image" --version)
 echo "ok   image runs as uid 1000 and reports ${version}"
 
 name="workload-smoke-$$"
-port=14096
-"$runtime" run -d --rm --name "$name" -p "127.0.0.1:${port}:4096" "$image" \
-  serve --hostname 0.0.0.0 --port 4096 >/dev/null
 cleanup() { "$runtime" rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
+
+# The host port is assigned by the runtime, and the port is read back from this
+# container. A fixed port would let a stale listener on the runner answer the
+# probe, which would prove nothing about the image.
+"$runtime" run -d --rm --name "$name" -p "127.0.0.1::4096" "$image" \
+  serve --hostname 0.0.0.0 --port 4096 >/dev/null
+port=$("$runtime" port "$name" 4096/tcp | head -1 | sed -E 's/.*:([0-9]+)$/\1/')
+[[ $port =~ ^[0-9]+$ ]] || fail "the container published no host port; the unit's -p mapping cannot work"
 
 code=
 for _ in $(seq 1 30); do
@@ -38,9 +43,13 @@ for _ in $(seq 1 30); do
   esac
   sleep 1
 done
+# The port exists only while this container runs, so a stopped container means
+# the answer came from nowhere and the image never served.
+"$runtime" inspect -f '{{.State.Running}}' "$name" | grep -qx true \
+  || fail "the container stopped before it served /api/info"
 case "$code" in
-  401|200) echo "ok   the server answered /api/info with ${code}" ;;
-  *) fail "the server answered ${code:-nothing} on /api/info; the workload cannot serve" ;;
+  401|200) echo "ok   the container answered /api/info on its own published port with ${code}" ;;
+  *) fail "the container answered ${code:-nothing} on /api/info; the workload cannot serve" ;;
 esac
 
 "$runtime" exec "$name" devbox-health \
