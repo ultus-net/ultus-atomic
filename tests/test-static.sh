@@ -895,8 +895,14 @@ elif ! grep -qE '17 5 \* \* 1' "$repin_workflow"; then
 elif ! grep -qF "workflow_dispatch:" "$repin_workflow" || ! grep -qF "apply:" "$repin_workflow" || ! grep -qF "default: false" "$repin_workflow"; then
   echo "FAIL repin-base workflow lacks workflow_dispatch input 'apply' defaulting to false" >&2
   failures=$((failures + 1))
-elif ! grep -qF "skopeo inspect --raw" "$repin_workflow" || ! grep -qF "skopeo inspect --format '{{.Digest}}'" "$repin_workflow"; then
-  echo "FAIL repin-base workflow does not probe the registry with skopeo inspect --raw and resolve with --format '{{.Digest}}'" >&2
+elif ! grep -qF "skopeo inspect --format '{{.Digest}}'" "$repin_workflow"; then
+  echo "FAIL repin-base workflow does not resolve the tag digest with skopeo inspect --format '{{.Digest}}'" >&2
+  failures=$((failures + 1))
+elif grep -qE '\$\{\{ steps\.parse\.outputs\.tag \}\}@sha256:' "$repin_workflow"; then
+  echo "FAIL repin-base workflow probes a tag+digest reference, which skopeo rejects (run 46359520573)" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'gh pr create --head "$branch"' "$repin_workflow"; then
+  echo "FAIL repin-base workflow opens its PR without --head, so gh aborts on a branch with no upstream (run 46359520573)" >&2
   failures=$((failures + 1))
 elif ! grep -qF "github.event_name == 'schedule'" "$repin_workflow" || ! grep -qF "github.event.inputs.apply" "$repin_workflow"; then
   echo "FAIL repin-base workflow does not gate rewrites on schedule or inputs.apply == 'true'" >&2
@@ -915,7 +921,7 @@ elif ! awk '
 elif ! grep -qF "fetch-depth: 0" "$repin_workflow"; then
   echo "FAIL repin-base workflow checks out shallow, so its new-branch push is rejected" >&2
   failures=$((failures + 1))
-elif grep -qE 'refs/heads/main' "$repin_workflow" || grep -qF "--force" "$repin_workflow"; then
+elif grep -qE 'refs/heads/main' "$repin_workflow" || grep -qF -- "--force" "$repin_workflow"; then
   echo "FAIL repin-base workflow pushes to main or force-pushes" >&2
   failures=$((failures + 1))
 else

@@ -83,6 +83,6 @@ done
   hadolint --failure-threshold warning Containerfile
 
 "$runtime" run --rm -v "$repo_root:/mnt:ro" -w /mnt "$actionlint_image" \
-  .github/workflows/ci.yml
+  .github/workflows/ci.yml .github/workflows/repin-base.yml
 
 bash tests/test-static.sh && bash tests/test-agent-container.sh && bash tests/test-lock-drift.sh && bash tests/test-lock-exact.sh && bash tests/test-apt-mirror.sh && bash tests/test-sudo-keeper.sh
