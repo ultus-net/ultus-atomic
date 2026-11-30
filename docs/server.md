@@ -92,7 +92,9 @@ A new surface is three things in one commit: the workload publishes on `127.0.0.
 
 Both run as `agents` with `--userns=keep-id`, a read-only root filesystem, `--cap-drop=all`, `no-new-privileges`, and one loopback publish per port. The tailnet is the only route in, so a `0.0.0.0` publish is a second door that no test permits. The same rule covers the base OS: `resolved.conf.d/10-no-lan-discovery.conf` sets `LLMNR=no` and `MulticastDNS=no`, because both answer on every interface and neither appears in a unit scan.
 
-Each image reference is a build-time default in its unit. To move a digest without rebuilding, write `/var/srv/ultus/workloads.env` as root with `OPENCODE_IMAGE=` or `HERMES_IMAGE=`; the unit reads that file after the derived env file, so the override wins. The file is on the data disk, and only root can write it.
+The OpenCode image is defined in `containers/opencode/`, and the digest it runs is recorded in `containers/opencode/digest`. The unit default and `tests/vm/boot-smoke-server.sh` carry copies, and `tests/test-static.sh` fails unless all three agree, so a digest move is one PR that changes all three. The image the units run today is the last build of `ghcr.io/ultus-net/devbox`; the image built here takes over when publication is decided (#185).
+
+Each image reference is a build-time default in its unit. To move a digest without rebuilding, write `/var/srv/ultus/workloads.env` as root with `OPENCODE_IMAGE=` or `HERMES_IMAGE=`; the unit reads that file after the derived env file, so the override wins. The file is on the data disk, and only root can write it. A hand-written override is outside the recorded digest, so move the record in the same change when it becomes permanent.
 
 ```bash
 systemctl status ultus-network.service opencode.service hermes.service

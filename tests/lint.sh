@@ -66,6 +66,7 @@ bash_scripts=(
 )
 posix_scripts=(
   modules/desktop/usr/libexec/ultus-atomic/needs-setup.sh
+  containers/opencode/healthcheck.sh
 )
 
 cd "$repo_root"
@@ -80,7 +81,7 @@ done
   --severity=warning "${bash_scripts[@]}" "${posix_scripts[@]}"
 
 "$runtime" run --rm -v "$repo_root:/mnt:ro" -w /mnt "$hadolint_image" \
-  hadolint --failure-threshold warning Containerfile
+  hadolint --failure-threshold warning Containerfile containers/opencode/Containerfile
 
 "$runtime" run --rm -v "$repo_root:/mnt:ro" -w /mnt "$actionlint_image" \
   .github/workflows/ci.yml .github/workflows/repin-base.yml

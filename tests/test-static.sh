@@ -191,6 +191,37 @@ else
   echo "ok   the server boot test skips the session API on TCG and says so"
 fi
 
+# One digest record, two copies. The unit needs a value before any update path
+# runs, and the boot test carries its own so a digest move cannot change the
+# probe under it (#184).
+workload_digest_file=$repo_root/containers/opencode/digest
+workload_containerfile=$repo_root/containers/opencode/Containerfile
+workload_digest=$(grep -hEo '^sha256:[0-9a-f]{64}$' "$workload_digest_file" 2>/dev/null | head -1)
+if [[ -z $workload_digest ]]; then
+  echo "FAIL containers/opencode/digest does not record exactly one sha256 digest" >&2
+  failures=$((failures + 1))
+elif (( $(grep -cE '^sha256:[0-9a-f]{64}$' "$workload_digest_file") != 1 )); then
+  echo "FAIL containers/opencode/digest records more than one digest; the record is one line" >&2
+  failures=$((failures + 1))
+elif ! grep -qE "^Environment=OPENCODE_IMAGE=[^ ]+@${workload_digest}$" "$opencode_unit"; then
+  echo "FAIL opencode.service does not pin ${workload_digest} from containers/opencode/digest" >&2
+  failures=$((failures + 1))
+elif ! grep -qE "^devbox_image=[^ ]+@${workload_digest}$" "$server_boot_test"; then
+  echo "FAIL boot-smoke-server.sh does not pin ${workload_digest} from containers/opencode/digest" >&2
+  failures=$((failures + 1))
+elif floating=$(grep -hE '^Environment=(OPENCODE|HERMES)_IMAGE=' "$repo_root"/modules/server/usr/lib/systemd/system/*.service | grep -vE '@sha256:[0-9a-f]{64}$'); [[ -n $floating ]]; then
+  echo "FAIL a server unit runs a floating workload tag: ${floating}" >&2
+  failures=$((failures + 1))
+elif ! grep -qE '^FROM [^ ]+@sha256:[0-9a-f]{64}$' "$workload_containerfile"; then
+  echo "FAIL containers/opencode/Containerfile does not pin its base by digest" >&2
+  failures=$((failures + 1))
+elif grep -qE '^ARG BASE=' "$workload_containerfile"; then
+  echo "FAIL containers/opencode/Containerfile hides the base behind an ARG, which no reader can resolve" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the workload digest record, opencode.service and the server boot test agree, and no workload tag floats"
+fi
+
 tailnet_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-tailnet.service
 tailnet_script=$repo_root/modules/server/usr/libexec/ultus/ultus-tailnet
 missing_surfaces=()

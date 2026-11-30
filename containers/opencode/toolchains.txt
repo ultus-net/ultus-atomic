@@ -1,0 +1,28 @@
+# dnf packages added on top of the Fedora toolbox image. One per line.
+# Comments and blank lines are ignored by the Containerfile.
+#
+# Keep language runtimes HERE and never in a volume: a base image bump can
+# change a runtime major version, and global installs inside a volume do not
+# survive that. Volumes hold caches and data only.
+#
+# The toolbox image already provides git, curl, python3, gcc, make and a
+# broad dev set. Add only what a project needs.
+#
+# nodejs and npm are not needed. The OpenCode platform artifact is a tarball
+# fetched with curl and verified by sha512, so no npm client runs here.
+
+# --- Turn on when a project needs them ---
+# golang
+# rust
+# cargo
+# java-21-openjdk-devel
+# dotnet-sdk-8.0
+# ruby
+# php-cli
+# podman
+# skopeo
+# buildah
+
+# --- IDE backends (for the second-IDE use case) ---
+# openssh-server
+# glibc-langpack-en

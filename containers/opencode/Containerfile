@@ -1,0 +1,105 @@
+# ultus-atomic OpenCode workload image.
+#
+# `opencode.service` runs this as the unprivileged `agents` user on the server.
+# It is a workload, not the OS: nothing here is copied into the bootc images,
+# and the OS build never reads this file.
+#
+# Why not ghcr.io/anomalyco/opencode: that image is musl/Alpine on every
+# platform. A Fedora host runs the glibc build, so OpenCode comes from the npm
+# registry as a platform tarball pinned by its sha512 integrity. No npm client
+# runs here.
+#
+# Why the toolbox base: it is what `toolbox create` gives a workstation, so the
+# same image serves an interactive shell and the server workload.
+#
+# The base is a literal digest rather than an ARG, matching the OS
+# Containerfiles. `tests/test-static.sh` asserts that form, and
+# `containers/opencode/digest` records the digest of the image the units run.
+FROM registry.fedoraproject.org/fedora-toolbox@sha256:f510347985a36bcf2b44deefd047b20a35373abc0edfa20eb5dc9175b6eca9b7
+
+# Fedora's /bin/sh is bash, but the directive is what makes a failing left side
+# of a pipe fail the RUN instead of being masked by the right side.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+ARG DEV_UID=1000
+ARG DEV_GID=1000
+
+# OpenCode version and the sha512 of its linux-x64 platform tarball.
+# Both come from the npm registry metadata for @opencode/cli-linux-x64.
+# Bump them together; the build fails if the digests disagree.
+ARG OC_VERSION=2.1.4
+ARG OC_SHA512=o8EJ0ZsT4dzDKN+0mpG2EKbNGzJyp+F1++Av28UReRVfiEv+N34eZEnN/unkiMoerKHad6W6Ii7k4ukTnPNmNQ==
+
+USER root
+
+# The toolbox stream moves; pinning every package would freeze this image
+# against it, so versions stay unpinned on purpose.
+# hadolint ignore=DL3041
+RUN set -eux; \
+    dnf install -y --setopt=install_weak_deps=False \
+      bash \
+      ca-certificates \
+      containers-common \
+      curl \
+      fd-find \
+      findutils \
+      git \
+      jq \
+      less \
+      openssh-clients \
+      procps-ng \
+      ripgrep \
+      tar \
+      tzdata \
+      which; \
+    dnf clean all
+
+# Install OpenCode from the platform artifact, verifying integrity before use.
+# curl and tar are already present; nodejs and npm are not needed for the binary.
+RUN set -eux; \
+    url="https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${OC_VERSION}.tgz"; \
+    curl -fsSL --retry 3 --output /tmp/oc.tgz "$url"; \
+    printf '%s' "${OC_SHA512}" | base64 -d | od -An -tx1 | tr -d ' \n' > /tmp/oc.sha512.hex; \
+    actual="$(sha512sum /tmp/oc.tgz | cut -d' ' -f1)"; \
+    expected="$(cat /tmp/oc.sha512.hex)"; \
+    if [ "$actual" != "$expected" ]; then \
+      echo "integrity mismatch for $url" >&2; \
+      echo "expected $expected" >&2; \
+      echo "actual   $actual" >&2; \
+      exit 1; \
+    fi; \
+    tar -xzf /tmp/oc.tgz -C /tmp package/bin/opencode; \
+    install -m 0755 /tmp/package/bin/opencode /usr/local/bin/opencode; \
+    rm /tmp/oc.tgz /tmp/oc.sha512.hex; \
+    opencode --version
+
+RUN set -eux; \
+    install -d -m 0755 /etc/containers/registries.conf.d && \
+    printf '%s\n' '[registries.search]' 'registries = ["docker.io"]' \
+      > /etc/containers/registries.conf.d/010-devbox.conf
+
+COPY toolchains.txt /tmp/toolchains.txt
+# Same unpinned dnf rule, and the unquoted list must word-split into arguments.
+# hadolint ignore=DL3041,SC2086
+RUN set -eux; \
+    pkgs="$(grep -vE '^[[:space:]]*(#|$)' /tmp/toolchains.txt | tr '\n' ' ')"; \
+    if [ -n "${pkgs}" ]; then dnf install -y --setopt=install_weak_deps=False ${pkgs}; fi; \
+    dnf clean all; \
+    rm /tmp/toolchains.txt
+
+# The health probe reads /api/info through this script.
+COPY --chmod=0755 healthcheck.sh /usr/local/bin/devbox-health
+
+# Unprivileged user with a fixed uid so host bind mounts line up.
+RUN set -eux; \
+    groupadd -g ${DEV_GID} dev; \
+    useradd -l -m -u ${DEV_UID} -g dev -s /bin/bash dev
+
+USER dev
+WORKDIR /home/dev
+EXPOSE 4096
+
+# The toolbox image defaults to bash. Set the entrypoint so a shell is still one
+# override away, and the default starts the server.
+ENTRYPOINT ["opencode"]
+CMD ["serve", "--hostname", "0.0.0.0", "--port", "4096"]
