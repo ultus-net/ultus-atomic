@@ -75,7 +75,7 @@ Four answers decide how the rest of the run goes, and they belong in the UAT rec
 | Machine and firmware | `dmidecode -s system-product-name`, `bootctl status` | Secure Boot state has never been recorded on either target (#54) |
 | GPU | `lspci -nn \| grep -Ei 'vga\|3d'` | The desktop on the RTX 3070 host needs the NVIDIA variant (#94) and a MOK enrollment (#95); the mini's UHD 630 takes the generic image |
 | Target disk | `lsblk -o NAME,SIZE,MODEL,TRAN` | `bootc install to-disk --wipe` erases the whole device, including the data partition on the same drive; the data comes back from restic |
-| Network at install | `curl -sI https://ghcr.io/v2/` | The installer pulls the image; anonymous GHCR access is enough |
+| Network at install | `curl -sI https://ghcr.io/v2/` | The published installer pulls the image, and anonymous GHCR access is enough. A side-loaded first install needs no GHCR reachability |
 
 The laptop's model, device IDs, version floor, and boot-path facts are recorded in [Laptop hardware: Dell Pro 14 PC14250](hardware/dell-pro-14-pc14250.md).
 
@@ -83,7 +83,7 @@ The install leaves no encrypted root on either machine, by policy (#54). The dis
 
 ### Install
 
-The image must exist under the reference the install records. `:latest` moves only on a manual promotion (`docs/ci.md`), so set `ref` to the promoted tag, or to the `sha-<commit>` tag before the first promotion, and pass that same reference as `--target-imgref` so day-2 updates follow it.
+The image must exist under the reference the install records. `:latest` moves only on a manual promotion (`docs/ci.md`), so set `ref` to the promoted tag, or to the `sha-<commit>` tag before the first promotion, and pass that same reference as `--target-imgref` so day-2 updates follow it. Until #153 publishes the server package, the first server install uses the side-load path in [Install](install.md#an-unpublished-image-side-load), which writes that same reference as the future update target.
 
 ```bash
 ref=ghcr.io/ultus-net/ultus-atomic:latest
