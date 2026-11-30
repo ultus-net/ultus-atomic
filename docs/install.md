@@ -12,7 +12,7 @@ The published image installs to a physical disk with `bootc install to-disk` fro
 
 ## Install media
 
-Two paths exist. Use `bootc install to-disk`. The ISO path is legacy, has no artifact here, and is unconfirmed. The live environment needs podman and network access to GHCR.
+Three paths exist. Use `bootc install to-disk`, from GHCR or from a side-loaded archive, and treat the ISO path as legacy: it has no artifact here and is unconfirmed. The published path needs podman and network access to GHCR, and the side-load path needs podman and the archive.
 
 ### Recommended: to-disk from a live environment
 
@@ -40,6 +40,54 @@ The image carries no `/usr/lib/bootc/install` fragment, so nothing pins the file
 `--source-imgref` is the flag for an installer that already runs inside a chroot from the image. Upstream still requires the image's chroot, so this page does not run `bootc install` directly on the live host.
 
 The install writes no account. Do not reboot into the greeter yet; create the first account as described below.
+
+### An unpublished image (side-load)
+
+Publication is gated until the vertical slice passes (#154), so the first EliteDesk image cannot come from GHCR. Side-load it instead: build the server image on the workstation, carry the archive to the live environment, load it into rootful podman storage, and install from that copy while recording the future GHCR reference as the update target.
+
+Build and save the image on the workstation:
+
+```bash
+podman build --layers -t localhost/ultus-atomic-server:side-load -f Containerfile.server .
+podman save --format oci-archive \
+  -o ultus-atomic-server.tar localhost/ultus-atomic-server:side-load
+```
+
+Copy the archive to the live environment on removable media, then load it as root. The installer reads rootful storage, so a rootless load is invisible to it. Compare the digest with `podman image inspect` on the workstation before installing, because the tag names the file rather than the content.
+
+```bash
+sudo podman load -i ultus-atomic-server.tar
+sudo podman image inspect --format '{{.Digest}}' localhost/ultus-atomic-server:side-load
+```
+
+Identify the target disk, then install from the loaded image:
+
+```bash
+lsblk
+sudo podman run --rm --privileged --pid=host --ipc=host \
+  -v /var/lib/containers:/var/lib/containers \
+  -v /dev:/dev \
+  --security-opt label=type:unconfined_t \
+  localhost/ultus-atomic-server:side-load \
+  bootc install to-disk --wipe --filesystem btrfs \
+  --root-size 40G \
+  --target-imgref ghcr.io/ultus-net/ultus-atomic-server:latest \
+  /dev/nvme0n1
+```
+
+`--root-size 40G` sizes the OS and leaves the rest of the drive unallocated for the data partition. `--target-imgref` is the reference day-2 updates use. bootc 1.17.1 runs no fetch check unless you pass `--run-fetch-check`, so the install succeeds while that reference still returns 404. Until #153 publishes the package, `sudo bootc upgrade --check` fails against the target, and the first `sudo bootc switch --apply ghcr.io/ultus-net/ultus-atomic-server:latest` after publication replaces the side-loaded deployment.
+
+The install leaves the remainder of the drive free. One partition there carries the data:
+
+```bash
+sudo sgdisk --new=0:0:0 --typecode=0:8300 /dev/nvme0n1
+lsblk /dev/nvme0n1
+sudo mke2fs -t ext4 -L ultus-data /dev/nvme0n1p3
+```
+
+bootc's partition count is an implementation detail, so read `lsblk` and pass the new device to `mke2fs`.
+
+This path is a one-time bootstrap, never an update channel. An `oci-archive` carries no signature, so the digest comparison is the only provenance it gives, and the install creates no account, so the first-account step below still applies. Record `bootc status` after the first boot: it names the side-loaded digest and the `--target-imgref` reference, which is the evidence the install used the archive rather than a registry pull.
 
 ### Alternative: an installer ISO
 
@@ -154,3 +202,7 @@ The first-login completion marker moves to the new identity's directory under `~
 - `bootc status`: https://bootc.dev/bootc/man/bootc-status.8.html
 - `bootc upgrade --check`: https://bootc.dev/bootc/man/bootc-upgrade.8.html
 - `bootc rollback --apply`: https://bootc.dev/bootc/man/bootc-rollback.8.html
+- `podman save --format oci-archive` and `podman load -i`: https://docs.podman.io/en/latest/markdown/podman-save.1.html
+- `sgdisk --new` and `--typecode`: https://man7.org/linux/man-pages/man8/sgdisk.8.html
+- `mke2fs -t` and `-L`: https://man7.org/linux/man-pages/man8/mke2fs.8.html
+- `run_fetch_check` defaults to false in bootc 1.17.1: https://github.com/bootc-dev/bootc/blob/v1.17.1/crates/lib/src/install.rs
