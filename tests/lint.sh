@@ -63,6 +63,7 @@ bash_scripts=(
   modules/server/usr/libexec/ultus/ultus-update-window
   tests/test-server-env.sh
   tests/test-server-isolation.sh
+  tests/workload-image-smoke.sh
 )
 posix_scripts=(
   modules/desktop/usr/libexec/ultus-atomic/needs-setup.sh
@@ -84,6 +85,6 @@ done
   hadolint --failure-threshold warning Containerfile containers/opencode/Containerfile
 
 "$runtime" run --rm -v "$repo_root:/mnt:ro" -w /mnt "$actionlint_image" \
-  .github/workflows/ci.yml .github/workflows/repin-base.yml
+  .github/workflows/ci.yml .github/workflows/repin-base.yml .github/workflows/workload-image.yml
 
 bash tests/test-static.sh && bash tests/test-agent-container.sh && bash tests/test-lock-drift.sh && bash tests/test-lock-exact.sh && bash tests/test-apt-mirror.sh && bash tests/test-sudo-keeper.sh

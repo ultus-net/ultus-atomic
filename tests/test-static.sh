@@ -231,6 +231,28 @@ else
   echo "ok   the workload digest record, opencode.service and the server boot test agree, and no workload tag floats"
 fi
 
+# The workload image builds in its own workflow, and that workflow must not
+# publish: nothing publishes before the #154 gate passes (#185).
+workload_workflow=$repo_root/.github/workflows/workload-image.yml
+if [[ ! -f $workload_workflow ]]; then
+  echo "FAIL .github/workflows/workload-image.yml is missing" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'containers/opencode/**' "$workload_workflow"; then
+  echo "FAIL the workload workflow is not path-filtered on containers/opencode" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'podman build -t localhost/ultus-opencode:ci containers/opencode' "$workload_workflow"; then
+  echo "FAIL the workload workflow does not build the workload image" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'tests/workload-image-smoke.sh localhost/ultus-opencode:ci' "$workload_workflow"; then
+  echo "FAIL the workload workflow does not smoke the image it builds" >&2
+  failures=$((failures + 1))
+elif grep -qE 'podman push|docker push|podman login|docker login' "$workload_workflow"; then
+  echo "FAIL the workload workflow publishes or logs in; nothing publishes before the #154 gate" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the workload workflow builds and smokes the image and never publishes"
+fi
+
 tailnet_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-tailnet.service
 tailnet_script=$repo_root/modules/server/usr/libexec/ultus/ultus-tailnet
 missing_surfaces=()
