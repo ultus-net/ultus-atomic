@@ -24,7 +24,7 @@ COPY modules/desktop /modules/desktop
 # containerfile|dockerfile, and never expands an ARG into FROM.
 # tests/test-static.sh asserts the tag+digest form and the registry: quay deletes
 # the previous daily digest, Fedora's registry keeps it.
-FROM registry.fedoraproject.org/fedora-bootc:45@sha256:42259b1db41a7f792a19cfd28e0c66e3e415392109a7d7095f292ad1e2a56453
+FROM registry.fedoraproject.org/fedora-bootc:45@sha256:9c71e5850c7cc5f2c249c48809294b96dff2a4dfa7cd99557f6e384ed5d98e40
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
