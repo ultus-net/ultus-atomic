@@ -66,18 +66,19 @@ as_agents() {
 }
 
 restore_env() {
-  local had=$1 content=$2
+  local had=$1 content=$2 mode=$3 owner=$4
   if ((had)); then
     printf '%s\n' "$content" >"$env_file"
-    chmod 0600 "$env_file"
+    chmod "$mode" "$env_file"
+    chown "$owner" "$env_file"
   else
     rm -f "$env_file"
   fi
 }
 
 rollback() {
-  local unit=$1 had=$2 content=$3
-  restore_env "$had" "$content"
+  local unit=$1 had=$2 content=$3 mode=$4 owner=$5
+  restore_env "$had" "$content" "$mode" "$owner"
   systemctl restart "$unit" ||
     log "could not restart $unit after restoring its previous image; it stays down"
 }
@@ -97,16 +98,22 @@ wait_healthy() {
 }
 
 move_one() {
-  local workload=$1 unit key ref desired current had_env=0 before=
+  local workload=$1 unit key ref desired current had_env=0 before='' before_mode='' before_owner=''
 
   unit=$(unit_for "$workload") || fail "unknown workload '$workload'"
   key=$(key_for "$workload")
   ref=$(awk -v w="$workload" '$1 == w { print $2 }' "$record")
   desired="${key}=${ref}"
 
-  if [[ -r $env_file ]]; then
+  if [[ -e $env_file ]]; then
+    # A file it cannot read is a file it cannot put back, so refuse to replace
+    # one rather than trade a working override for an empty rollback.
+    [[ -r $env_file ]] ||
+      fail "$env_file exists but cannot be read; refusing to replace it"
     had_env=1
     before=$(cat "$env_file")
+    before_mode=$(stat -c '%a' "$env_file")
+    before_owner=$(stat -c '%U:%G' "$env_file")
     current=$(grep -E "^${key}=" "$env_file" | tail -1 || true)
   fi
   if [[ ${current:-} == "$desired" ]]; then
@@ -139,11 +146,11 @@ move_one() {
 
   log "restarting $unit on $ref"
   if ! systemctl restart "$unit"; then
-    rollback "$unit" "$had_env" "$before"
+    rollback "$unit" "$had_env" "$before" "$before_mode" "$before_owner"
     fail "$unit did not start on $ref; restored ${current:-its unit default}"
   fi
   if ! wait_healthy "$workload"; then
-    rollback "$unit" "$had_env" "$before"
+    rollback "$unit" "$had_env" "$before" "$before_mode" "$before_owner"
     fail "$unit did not answer on $ref; restored ${current:-its unit default}"
   fi
   log "$workload now runs $ref"

@@ -268,6 +268,11 @@ elif ! grep -qx 'ExecStart=/usr/libexec/ultus/ultus-workload-update' "$workload_
 elif ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$workload_update_unit"; then
   echo "FAIL ultus-workload-update.service would run against an unmounted /var/srv" >&2
   failures=$((failures + 1))
+elif ! grep -qE '^ReadWritePaths=.*/var/srv/ultus' "$workload_update_unit" ||
+     ! grep -qE '^ReadWritePaths=.*/var/lib/agents' "$workload_update_unit" ||
+     ! grep -qE '^ReadWritePaths=.*/run/user/1000' "$workload_update_unit"; then
+  echo "FAIL ultus-workload-update.service does not grant write access to every tree the update writes: the record and override, the agents image store, and its runtime directory" >&2
+  failures=$((failures + 1))
 elif ! grep -qF 'runuser -u agents' "$workload_update_script"; then
   echo "FAIL ultus-workload-update does not pull in the store the workloads run from" >&2
   failures=$((failures + 1))

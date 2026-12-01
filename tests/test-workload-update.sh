@@ -199,8 +199,8 @@ out=$(run_case "$(write_record "printf '%s\n' 'opencode ${open_ref}' > /var/srv/
 grep -qx 'rc=1' <<<"$out" || fail "an unhealthy start did not fail: $out"
 grep -qF 'did not answer' <<<"$out" || fail "an unhealthy start failed without naming it: $out"
 grep -qx "OPENCODE_IMAGE=${old_ref}" <<<"$out" || fail "the override was not restored to the previous digest: $out"
-# The script traces every command (set -x), so count only the stub's own log
-# lines, which the trace prefixes with '+ '.
+# Count only the stub's own log lines, which are unprefixed, so the assertion
+# does not depend on whether the script's shell trace is on.
 restarts=$(grep -c '^systemctl restart opencode.service$' <<<"$out" || true)
 ((restarts == 2)) || fail "the unit was not restarted on the restored image: $out"
 echo "ok   an unhealthy start restores the previous digest and restarts on it"

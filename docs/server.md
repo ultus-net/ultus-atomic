@@ -122,6 +122,8 @@ A digest the registry does not serve, or a manifest that disagrees with it, exit
 
 The record in the repository, `containers/opencode/digest` and `containers/hermes/digest`, is the build-time default the OS ships, not the host's desired state. `tests/test-static.sh` keeps each unit default equal to its record, so an OS build cannot carry a pin the record does not name.
 
+Until a workload image is published, the record can only name an image a registry already serves. The digest-pull-request workflow and the boot test on a repo-built image wait on publication (#153, behind the #154 gate), so this path is host-only until then.
+
 ```bash
 systemctl status ultus-network.service opencode.service hermes.service
 sudo -u agents env XDG_RUNTIME_DIR=/run/user/1000 podman ps --format '{{.Names}} {{.Status}}'
