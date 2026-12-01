@@ -61,8 +61,10 @@ bash_scripts=(
   modules/server/usr/libexec/ultus/ultus-health
   modules/server/usr/libexec/ultus/ultus-backup
   modules/server/usr/libexec/ultus/ultus-update-window
+  modules/server/usr/libexec/ultus/ultus-workload-update
   tests/test-server-env.sh
   tests/test-server-isolation.sh
+  tests/test-workload-update.sh
   tests/workload-image-smoke.sh
 )
 posix_scripts=(
