@@ -154,6 +154,7 @@ done
 # cannot log in. Name the seed, its source and the API the boot test drives, so a
 # dropped line reds here instead of at the end of a long boot.
 opencode_unit=$repo_root/modules/server/usr/lib/systemd/system/opencode.service
+hermes_unit=$repo_root/modules/server/usr/lib/systemd/system/hermes.service
 service_config=$repo_root/modules/server/usr/libexec/ultus/opencode-service-config
 server_boot_test=$repo_root/tests/vm/boot-smoke-server.sh
 if ! grep -qF 'ExecStartPre=/usr/libexec/ultus/opencode-service-config' "$opencode_unit" ||
@@ -191,18 +192,24 @@ else
   echo "ok   the server boot test skips the session API on TCG and says so"
 fi
 
-# One digest record, two copies. The record is authoritative; the unit needs a
-# value before any update path runs, and the boot test carries its own so a
-# digest move cannot change the probe under it (#184).
+# One digest record per workload, each authoritative. A unit cannot read a
+# repository file at runtime, so the unit default carries a copy, and the boot
+# test carries its own so a digest move cannot change the probe under it
+# (#184, #185).
 #
 # The workload Containerfile is not under the repo root, so the
 # Containerfile* single-base rule above never sees it: it pins a different base
 # and is checked separately here.
 workload_digest_file=$repo_root/containers/opencode/digest
+hermes_digest_file=$repo_root/containers/hermes/digest
 workload_containerfile=$repo_root/containers/opencode/Containerfile
 workload_digest=
+hermes_digest=
 if [[ -f $workload_digest_file ]]; then
   workload_digest=$(grep -hEo '^sha256:[0-9a-f]{64}$' "$workload_digest_file" | head -1 || true)
+fi
+if [[ -f $hermes_digest_file ]]; then
+  hermes_digest=$(grep -hEo '^sha256:[0-9a-f]{64}$' "$hermes_digest_file" | head -1 || true)
 fi
 floating=$(grep -hE '^Environment=(OPENCODE|HERMES)_IMAGE=' "$repo_root"/modules/server/usr/lib/systemd/system/*.service \
   | grep -vE '@sha256:[0-9a-f]{64}$' || true)
@@ -212,11 +219,20 @@ if [[ ! -f $workload_digest_file ]]; then
 elif (( $(grep -cE '^sha256:[0-9a-f]{64}$' "$workload_digest_file") != 1 )); then
   echo "FAIL containers/opencode/digest must carry exactly one sha256: line" >&2
   failures=$((failures + 1))
+elif [[ ! -f $hermes_digest_file ]]; then
+  echo "FAIL containers/hermes/digest is missing" >&2
+  failures=$((failures + 1))
+elif (( $(grep -cE '^sha256:[0-9a-f]{64}$' "$hermes_digest_file") != 1 )); then
+  echo "FAIL containers/hermes/digest must carry exactly one sha256: line" >&2
+  failures=$((failures + 1))
 elif ! grep -qE "^Environment=OPENCODE_IMAGE=[^ ]+@${workload_digest}$" "$opencode_unit"; then
   echo "FAIL opencode.service does not pin ${workload_digest} from containers/opencode/digest" >&2
   failures=$((failures + 1))
 elif ! grep -qE "^devbox_image=[^ ]+@${workload_digest}$" "$server_boot_test"; then
   echo "FAIL boot-smoke-server.sh does not pin ${workload_digest} from containers/opencode/digest" >&2
+  failures=$((failures + 1))
+elif ! grep -qE "^Environment=HERMES_IMAGE=[^ ]+@${hermes_digest}$" "$hermes_unit"; then
+  echo "FAIL hermes.service does not pin ${hermes_digest} from containers/hermes/digest" >&2
   failures=$((failures + 1))
 elif [[ -n $floating ]]; then
   echo "FAIL a server unit runs a floating workload tag: ${floating}" >&2
@@ -228,7 +244,44 @@ elif grep -qE '^ARG BASE=' "$workload_containerfile"; then
   echo "FAIL containers/opencode/Containerfile hides the base behind an ARG, which no reader can resolve" >&2
   failures=$((failures + 1))
 else
-  echo "ok   the workload digest record, opencode.service and the server boot test agree, and no workload tag floats"
+  echo "ok   both workload digest records, their units and the server boot test agree, and no workload tag floats"
+fi
+
+# The digest update path: root on the host moves one workload without an OS
+# rebuild, and a bad pull or an unhealthy start leaves the old image running
+# (#185). The unit must stay static, because an enabled or timer-driven update
+# would adopt a new image with nobody watching.
+workload_update_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-workload-update.service
+workload_update_script=$repo_root/modules/server/usr/libexec/ultus/ultus-workload-update
+if [[ ! -f $workload_update_script || ! -f $workload_update_unit ]]; then
+  echo "FAIL the workload update path is missing its unit or its script" >&2
+  failures=$((failures + 1))
+elif grep -qE '^\[Install\]' "$workload_update_unit"; then
+  echo "FAIL ultus-workload-update.service installs itself, so a boot could move a workload unattended" >&2
+  failures=$((failures + 1))
+elif [[ -f $repo_root/modules/server/usr/lib/systemd/system/ultus-workload-update.timer ]]; then
+  echo "FAIL ultus-workload-update.timer exists, so a schedule could move a workload unattended" >&2
+  failures=$((failures + 1))
+elif ! grep -qx 'ExecStart=/usr/libexec/ultus/ultus-workload-update' "$workload_update_unit"; then
+  echo "FAIL ultus-workload-update.service does not run the update script" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$workload_update_unit"; then
+  echo "FAIL ultus-workload-update.service would run against an unmounted /var/srv" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'runuser -u agents' "$workload_update_script"; then
+  echo "FAIL ultus-workload-update does not pull in the store the workloads run from" >&2
+  failures=$((failures + 1))
+elif ! grep -qF '@sha256:[0-9a-f]{64}$' "$workload_update_script"; then
+  echo "FAIL ultus-workload-update does not require a digest, so a tag can move under the unit" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'mv -f "$tmp" "$env_file"' "$workload_update_script"; then
+  echo "FAIL ultus-workload-update does not replace the override atomically" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'wait_healthy' "$workload_update_script"; then
+  echo "FAIL ultus-workload-update does not check the new image answers" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the workload update path runs only when root starts it and restores the previous image on a bad start"
 fi
 
 # The workload image builds in its own workflow, and that workflow must not

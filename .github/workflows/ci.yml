@@ -124,7 +124,7 @@ jobs:
           # server test scripts, the server fixtures and the VM harness the boot
           # step runs. The fixture path is a prefix so a desktop fixture edit
           # does not rebuild the server image.
-          regex='^(Containerfile$|Containerfile\.server$|build/|overlay/|modules/|manifests/packages-(common|desktop|server)[.]txt$|manifests/packages-server[.]lock$|tests/verify-image[.]sh$|tests/test-server-isolation[.]sh$|tests/test-server-env[.]sh$|tests/fixtures/server-|tests/vm/)'
+          regex='^(Containerfile$|Containerfile\.server$|build/|overlay/|modules/|manifests/packages-(common|desktop|server)[.]txt$|manifests/packages-server[.]lock$|tests/verify-image[.]sh$|tests/test-server-isolation[.]sh$|tests/test-server-env[.]sh$|tests/test-workload-update[.]sh$|tests/fixtures/server-|tests/vm/)'
           matched=false
           if [[ "$event" == 'pull_request' ]]; then
             if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" | grep -Eq "$regex"; then
@@ -426,6 +426,10 @@ jobs:
 
       - name: Verify the server image
         run: tests/verify-image.sh --server localhost/ultus-atomic-server:ci
+
+      - name: Digest update path
+        # Stubbed service manager and registry, real script, already-pulled base.
+        run: bash tests/test-workload-update.sh
 
       - name: Build the server disk with a data disk
         run: |

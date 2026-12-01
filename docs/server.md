@@ -94,7 +94,33 @@ Both run as `agents` with `--userns=keep-id`, a read-only root filesystem, `--ca
 
 The OpenCode image is defined in `containers/opencode/`, and the digest it runs is recorded in `containers/opencode/digest`. The unit default and `tests/vm/boot-smoke-server.sh` carry copies, and `tests/test-static.sh` fails unless all three agree, so a digest move is one PR that changes all three. The image the units run today is the last build of `ghcr.io/ultus-net/devbox`; the image built here takes over when publication is decided (#185).
 
-Each image reference is a build-time default in its unit. To move a digest without rebuilding, write `/var/srv/ultus/workloads.env` as root with `OPENCODE_IMAGE=` or `HERMES_IMAGE=`; the unit reads that file after the derived env file, so the override wins. The file is on the data disk, and only root can write it. A hand-written override is outside the recorded digest, so move the record in the same change when it becomes permanent.
+Each image reference is a build-time default in its unit, and the unit reads `/var/srv/ultus/workloads.env` after the derived env file, so an override there wins. That file is on the data disk, and only root can write it.
+
+### Moving a workload to a new digest
+
+A workload moves without an OS rebuild. `ultus-workload-update.service` is a one-shot that root starts by hand: it carries no `[Install]` section and no timer, so nothing adopts a new image unattended.
+
+The desired state is `/var/srv/ultus/workloads.digest`, one line per workload, mode `0600` owned `root:root`:
+
+```text
+opencode ghcr.io/ultus-net/devbox@sha256:<64 hex>
+hermes   docker.io/nousresearch/hermes-agent@sha256:<64 hex>
+```
+
+A tag is refused, because a tag moves under the unit. The pull runs as `agents`, the user the workloads run as, so the image lands in the store the unit reads.
+
+```bash
+sudo install -m 0600 /dev/null /var/srv/ultus/workloads.digest
+sudoedit /var/srv/ultus/workloads.digest
+sudo systemctl start ultus-workload-update
+journalctl -u ultus-workload-update
+```
+
+`ultus-workload-update opencode` moves one workload. No argument moves every workload the record names, and the record is validated whole before any of them moves, so the two never end up on different generations by accident.
+
+A digest the registry does not serve, or a manifest that disagrees with it, exits non-zero before the override changes: the workload stays on its current image. A new image that starts but does not answer the workload's health probe restores the previous reference, restarts on the old image, and exits non-zero, so a bad digest cannot leave a workload down. Re-running a record the workload already runs is a no-op.
+
+The record in the repository, `containers/opencode/digest` and `containers/hermes/digest`, is the build-time default the OS ships, not the host's desired state. `tests/test-static.sh` keeps each unit default equal to its record, so an OS build cannot carry a pin the record does not name.
 
 ```bash
 systemctl status ultus-network.service opencode.service hermes.service
