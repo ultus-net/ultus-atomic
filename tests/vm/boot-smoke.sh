@@ -33,6 +33,39 @@ login=${BOOT_LOGIN:-1}
 run_dir=$(dirname -- "$log")
 mkdir -p "$run_dir"
 
+# The dotfiles proof fetches the exact commit the stage will run and serves it
+# to the guest over QEMU's host loopback. The repository is private, so the
+# fetch uses this host's authenticated gh and the guest receives only the
+# tarball. Prepare before the boot so a missing tool or access fails fast.
+dotfiles_ref=${DOTFILES_REF:-main}
+proof_port=${DOTFILES_HTTP_PORT:-8765}
+dotfiles_serve=$run_dir/dotfiles-http
+dotfiles_sha=
+dotfiles_tar=
+if [[ ${DOTFILES_PROOF:-0} == 1 ]]; then
+  if [[ $login != 1 ]]; then
+    echo "DOTFILES_PROOF needs BOOT_LOGIN=1, because the stage runs as the test account" >&2
+    exit 2
+  fi
+  for proof_tool in gh python3 curl; do
+    if ! command -v "$proof_tool" >/dev/null 2>&1; then
+      echo "DOTFILES_PROOF needs ${proof_tool} on PATH" >&2
+      exit 2
+    fi
+  done
+  if ! dotfiles_sha=$(gh api "repos/ultus-net/dotfiles/commits/${dotfiles_ref}" --jq .sha); then
+    echo "DOTFILES_PROOF needs an authenticated gh with read access to ultus-net/dotfiles" >&2
+    exit 2
+  fi
+  mkdir -p "$dotfiles_serve"
+  dotfiles_tar=$dotfiles_serve/dotfiles.tar.gz
+  gh api "repos/ultus-net/dotfiles/tarball/${dotfiles_sha}" >"$dotfiles_tar"
+  if [[ ! -s $dotfiles_tar ]]; then
+    echo "DOTFILES_PROOF could not fetch the dotfiles tarball at ${dotfiles_sha}" >&2
+    exit 2
+  fi
+fi
+
 vm_start
 
 # A hosted TCG boot can stop printing to the serial console while the system
@@ -191,6 +224,118 @@ if [[ $login == 1 ]]; then
     fi
   done
   echo "login ok: ${test_user} authenticated on the console and owns a session"
+
+  # Optional: prove the dotfiles bootstrap on this image (#96). Off by default
+  # and never wired into CI, because it installs Homebrew and the full Brewfile
+  # over the network and can run for an hour. The transcript this writes is the
+  # evidence for the issue.
+  if [[ ${DOTFILES_PROOF:-0} == 1 ]]; then
+    dotfiles_budget=${DOTFILES_TIMEOUT:-3600}
+    brew_install_budget=${DOTFILES_BREW_TIMEOUT:-900}
+    serial_write 'printf "DUX_DOTFILES_BEGIN\n"'
+    # Start the file server before the slow Homebrew step and wait until it
+    # answers, so the guest never races the listener.
+    python3 -m http.server "$proof_port" --bind 127.0.0.1 --directory "$dotfiles_serve" >"$run_dir/dotfiles-http.log" 2>&1 &
+    http_pid=$!
+    qemu_extra_pids+=("$http_pid")
+    proof_listening=0
+    for _ in {1..25}; do
+      if curl -fsS "http://127.0.0.1:${proof_port}/dotfiles.tar.gz" -o "$run_dir/dotfiles-fetch-check.tar.gz" 2>/dev/null &&
+         cmp -s "$dotfiles_tar" "$run_dir/dotfiles-fetch-check.tar.gz"; then
+        proof_listening=1
+        break
+      fi
+      sleep 0.2
+    done
+    if [[ $proof_listening != 1 ]] || ! kill -0 "$http_pid" 2>/dev/null; then
+      echo "dotfiles proof failed: the host file server did not start on port ${proof_port}" >&2
+      cat "$run_dir/dotfiles-http.log" >&2 || true
+      exit 1
+    fi
+    # The installer clears HOMEBREW_PREFIX and parses --path, so the variable
+    # alone is ignored. A user-writable prefix keeps the stage runnable as the
+    # unprivileged test account.
+    serial_write 'NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" - --path="$HOME/.linuxbrew"; printf "DUX_DOTFILES_BREW_INSTALL:%s\n" "$?"'
+    # Match a printed value, never the echoed command text: the console echoes
+    # the line back, and a pattern ending in ":" would match that echo before
+    # the installer ran.
+    if ! wait_for 'DUX_DOTFILES_BREW_INSTALL:[0-9]' "$brew_install_budget"; then
+      echo "dotfiles proof failed: Homebrew did not finish installing in ${brew_install_budget}s" >&2
+      tail -20 "$log" >&2 || true
+      exit 1
+    fi
+    serial_write 'eval "$("$HOME/.linuxbrew/bin/brew" shellenv)"; printf "DUX_DOTFILES_BREW_PATH:%s\n" "$(command -v brew >/dev/null && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_BREW_PATH:(ok|missing)' 60; then
+      echo "dotfiles proof failed: brew is not on PATH after the install" >&2
+      exit 1
+    fi
+    # The repository is private, so the guest cannot clone it without a
+    # credential. The host serves the prepared commit. 10.0.2.2 is QEMU's alias
+    # for the host loopback, and no secret enters the guest.
+    fetch_cmd='mkdir -p "$HOME/Projects/dotfiles"; curl -fsSL http://10.0.2.2:'
+    fetch_cmd+="${proof_port}/dotfiles.tar.gz"
+    fetch_cmd+=' | tar -xz --strip-components=1 -C "$HOME/Projects/dotfiles"; printf "DUX_DOTFILES_FETCH:%s\n" "$?"'
+    serial_write "$fetch_cmd"
+    if ! wait_for 'DUX_DOTFILES_FETCH:[0-9]' 120; then
+      echo "dotfiles proof failed: the guest did not fetch the tarball in 120s" >&2
+      tail -5 "$run_dir/dotfiles-http.log" >&2 || true
+      exit 1
+    fi
+    serial_write "printf 'DUX_DOTFILES_COMMIT:%s\\n' ${dotfiles_sha}"
+    serial_write 'printf "DUX_DOTFILES_KERNEL:%s\n" "$(uname -r)"'
+    serial_write 'bash "$HOME/Projects/dotfiles/install/bootstrap.sh" --only 20; printf "DUX_DOTFILES_STAGE:%s\n" "$?"'
+    if ! wait_for 'DUX_DOTFILES_STAGE:[0-9]' "$dotfiles_budget"; then
+      echo "dotfiles proof failed: stage 20 did not finish in ${dotfiles_budget}s" >&2
+      tail -20 "$log" >&2 || true
+      exit 1
+    fi
+    # The three claims the issue names, each printed before its marker so the
+    # transcript carries the output and not only the verdict. Each probe waits
+    # on its own value, so a hung probe fails by name instead of at the end.
+    serial_write 'npm ls -g --depth=0 2>&1 | head -5; printf "DUX_DOTFILES_NPM:%s\n" "$(npm ls -g --depth=0 2>/dev/null | grep -q opencode-ai && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_NPM:(ok|missing)' 120; then
+      echo "dotfiles proof failed: the npm probe did not answer in 120s" >&2
+      exit 1
+    fi
+    serial_write 'brew --version 2>&1 | head -1; printf "DUX_DOTFILES_BREW:%s\n" "$(brew --version >/dev/null 2>&1 && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_BREW:(ok|missing)' 120; then
+      echo "dotfiles proof failed: the brew probe did not answer in 120s" >&2
+      exit 1
+    fi
+    serial_write 'distrobox list 2>&1 | head -5; printf "DUX_DOTFILES_DISTROBOX:%s\n" "$(distrobox list >/dev/null 2>&1 && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_DISTROBOX:(ok|missing)' 120; then
+      echo "dotfiles proof failed: the distrobox probe did not answer in 120s" >&2
+      exit 1
+    fi
+    serial_write 'printf "DUX_DOTFILES_END:%s\n" ok'
+    if ! wait_for 'DUX_DOTFILES_END:ok' 180; then
+      echo "dotfiles proof failed: the three probes did not finish in 180s" >&2
+      tail -20 "$log" >&2 || true
+      exit 1
+    fi
+    dotfiles_stage=$(grep -a -m1 -oE 'DUX_DOTFILES_STAGE:[0-9]+' "$log" | cut -d: -f2 || true)
+    dotfiles_kernel=$(grep -a -m1 -oE 'DUX_DOTFILES_KERNEL:[^[:space:]]+' "$log" | cut -d: -f2 || true)
+    proof_failures=()
+    if [[ ${dotfiles_stage:-1} != 0 ]]; then
+      proof_failures+=("stage 20 exited ${dotfiles_stage:-unknown}")
+    fi
+    for marker in 'DUX_DOTFILES_BREW_INSTALL:0' 'DUX_DOTFILES_BREW_PATH:ok' 'DUX_DOTFILES_FETCH:0' 'DUX_DOTFILES_NPM:ok' 'DUX_DOTFILES_BREW:ok' 'DUX_DOTFILES_DISTROBOX:ok'; do
+      if ! grep -qF "$marker" "$log"; then
+        proof_failures+=("${marker} is missing")
+      fi
+    done
+    if ((${#proof_failures[@]})); then
+      for failure in "${proof_failures[@]}"; do
+        echo "dotfiles proof failed: ${failure}" >&2
+      done
+      echo "dotfiles proof: transcript from DUX_DOTFILES_BEGIN" >&2
+      sed -n '/DUX_DOTFILES_BEGIN/,$p' "$log" | tail -60 >&2 || true
+      echo "dotfiles proof: full transcript at $log" >&2
+      echo "dotfiles fix: repair the failing command in https://github.com/ultus-net/dotfiles, then re-run this proof" >&2
+      exit 1
+    fi
+    echo "dotfiles proof ok: ${dotfiles_sha} on kernel ${dotfiles_kernel:-unknown}, stage 20 exit ${dotfiles_stage}"
+  fi
 fi
 
 if [[ $target_seen == 1 ]]; then

@@ -13,6 +13,7 @@
 #   timeout_s       the login-stage budget
 #   test_user, test_password
 #   qemu_extra_drives  optional extra -drive arguments, as an array
+#   qemu_extra_pids    optional host processes to stop on cleanup, as an array
 #
 # The caller may set:
 #   QEMU_ACCEL      kvm (default) or tcg; falls back to tcg without /dev/kvm
@@ -23,6 +24,7 @@
 
 # Initialised here so a caller that appends to it works under `set -u`.
 qemu_extra_drives=()
+qemu_extra_pids=()
 
 # The caller's contract, named here so the file is readable on its own and the
 # linter sees each name assigned. A caller sets the real values before
@@ -137,6 +139,9 @@ vm_cleanup() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   kill "$reader_pid" 2>/dev/null || true
+  if ((${#qemu_extra_pids[@]})); then
+    kill "${qemu_extra_pids[@]}" 2>/dev/null || true
+  fi
   exec 7>&-
   rm -f "$vars" "$pipe_in" "$pipe_out"
   if (( status != 0 )) && [[ -s $run_dir/qemu.err ]]; then

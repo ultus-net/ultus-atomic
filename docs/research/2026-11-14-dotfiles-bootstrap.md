@@ -1,97 +1,188 @@
-# Dotfiles bootstrap hand-off (2026-11-14, issue #70)
+# Dotfiles bootstrap proof (2026-12-01, issue #96)
 
-Status: hand-off record. The run is **not** proof. Every fenced block below is a
-command that ran on this host with its output, and the last two sections name
-what remains for an operator.
+Status: run record. The dotfiles stage ran on a built image as the unprivileged
+test account. It exited 1 at one Brewfile entry. The failure, its output, and
+the dotfiles fix are below. This replaces the 2026-11-14 hand-off, which had no
+run to report.
 
-## What the plan asks for
+## Image under test
 
-`docs/superpowers/plans/2026-11-14-tooling-and-platform-roadmap.md` task 2 asks
-for a booted image, a test account, the dotfiles `install/bootstrap.sh --only 20`
-run as that account, and `npm ls -g`, `brew --version`, and `distrobox list`
-recorded with the versions.
+The run used the published artifact, not a local build, so the disk proves the
+image the repository publishes from `main`.
 
-## What ran
+| Fact | Value |
+| --- | --- |
+| Published image | `ghcr.io/ultus-net/ultus-atomic@sha256:dd539c25ac1af2fec0b0c53e06775db5477ed381741419c18bad31c66538f96f` |
+| Push tag | `sha-c48ca32963145df815b6a090c4dd0a3f071cd158` |
+| Source commit | `main` at `c48ca32963145df815b6a090c4dd0a3f071cd158` |
+| Base version | `45.20261130.0` |
+| ostree commit | `71e66bb567935d55d966a5c0c9324d6f539b2ffd13512d2358b65a4eb19975f0` |
+| Kernel label | `7.3.6-300.fc45.x86_64` |
+| Guest `uname -r` | `7.3.6-300.fc45.x86_64` |
+| Dotfiles commit | `51a2bd36cb4094aa44d684081aa7d289f8e17166` (`main`) |
+| Disk | `output/dotfiles-proof/qcow2/disk.qcow2`, 11.7 GiB virtual |
 
-The toolchain is present, so nothing here is blocked on the image itself:
+The disk build writes loop devices, so it runs as root:
 
 ```
-$ qemu-system-x86_64 --version
-QEMU emulator version 11.1.2
-Copyright (c) 2003-2026 Fabrice Bellard and the QEMU Project developers
-$ podman info --format '{{.Host.Security.Rootless}}'
-true
+sudo podman pull ghcr.io/ultus-net/ultus-atomic@sha256:dd539c25ac1af2fec0b0c53e06775db5477ed381741419c18bad31c66538f96f
+sudo tests/vm/make-disk.sh ghcr.io/ultus-net/ultus-atomic@sha256:dd539c25ac1af2fec0b0c53e06775db5477ed381741419c18bad31c66538f96f output/dotfiles-proof
+cp output/dotfiles-proof/qcow2/disk.qcow2 .vm/dotfiles-proof.qcow2
 ```
 
-The image builds from this tree:
+The copy is needed because the builder leaves the qcow2 owned by root.
+`QEMU_SNAPSHOT=1` is the harness default, so the guest's writes are discarded.
+
+## How the run was driven
 
 ```
-$ podman build --layers -t localhost/dux-atomic:dev .
+DOTFILES_PROOF=1 BOOT_TIMEOUT=1800 DOTFILES_TIMEOUT=5400 \
+  tests/vm/boot-smoke.sh .vm/dotfiles-proof.qcow2 .vm/dotfiles-proof.log
+```
+
+`DOTFILES_PROOF=1` is opt-in and never wired into CI. The block logs in as the
+test account `dux`, then:
+
+1. Installs Homebrew with
+   `NONINTERACTIVE=1 /bin/bash -c "$(curl ...)" - --path="$HOME/.linuxbrew"`.
+   The installer clears `HOMEBREW_PREFIX`, so the variable alone is ignored and
+   `--path` is what selects the user-writable prefix.
+2. Puts `brew` on PATH with `eval "$($HOME/.linuxbrew/bin/brew shellenv)"`.
+3. Fetches the dotfiles commit. The repository is private, so the host resolves
+   the commit with `gh` and serves its tarball on `127.0.0.1:8765`; the guest
+   fetches it from QEMU's host alias `10.0.2.2`. No credential enters the guest
+   or the serial log.
+4. Runs `bash "$HOME/Projects/dotfiles/install/bootstrap.sh" --only 20`.
+5. Prints the output and a marker for `npm ls -g --depth=0`,
+   `brew --version`, and `distrobox list`.
+
+A failure prints the transcript from `DUX_DOTFILES_BEGIN` and the path to the
+full log.
+
+## Result
+
+Every row below comes from the same boot. The stage row is the dotfiles stage's
+exit status. The three probe rows are separate commands the harness runs after
+the stage wait, so they are captured even though the stage exited 1; they are
+not stage output.
+
+| Marker | Output |
+| --- | --- |
+| `DUX_DOTFILES_BREW_INSTALL` | `0` |
+| `DUX_DOTFILES_BREW_PATH` | `ok` |
+| `DUX_DOTFILES_FETCH` | `0` |
+| `DUX_DOTFILES_COMMIT` | `51a2bd36cb4094aa44d684081aa7d289f8e17166` |
+| `DUX_DOTFILES_KERNEL` | `7.3.6-300.fc45.x86_64` |
+| `DUX_DOTFILES_STAGE` | `1` |
+| `npm ls -g --depth=0` | `/usr/local/lib`, `└── (empty)`; marker `missing` |
+| `brew --version` | `Homebrew 7.0.18`; marker `ok` |
+| `distrobox list` | table header, no containers; marker `ok` |
+
+The boot's own assertions passed first: `login ok: dux authenticated on the
+console and owns a session`.
+
+The three probe outputs, as the guest printed them:
+
+```
+$ npm ls -g --depth=0
+/usr/local/lib
+└── (empty)
+
+$ brew --version
+Homebrew 7.0.18
+
+$ distrobox list
+ID           | NAME                 | STATUS             | IMAGE
+```
+
+`distrobox list` printed its header and no container rows. The full transcript,
+including the kernel log line that interleaved with it, is in
+`.vm/dotfiles-proof.log`; the file is gitignored, so the excerpts here are the
+record.
+
+## The failure
+
+The stage stops in its brew/tap step. The exact transcript:
+
+```
+[install] ── stage 20-tools ──
+[install] applying brew/tap stanzas
+Tapping charmbracelet/tap
+Tapping valkyrie00/bbrew
+Installing atuin
 ...
-Successfully tagged localhost/dux-atomic:dev
-$ podman image inspect localhost/dux-atomic:dev --format '{{.Id}}'
-sha256:833793b11417c9f5ab0de708bc449855490a4d06e7558a6771f5f6047a94de09
+Installing azure-cli
+Warning: 'azure-cli' formula is unreadable: No available formula with the name "azure-cli". Did you mean azure-dev or vue-cli?
+Warning: No available formula with the name "azure-cli". Did you mean azure-dev or vue-cli?
+It was migrated from homebrew/core to homebrew/cask.
+You can access it again by running:
+  brew tap homebrew/cask
+And then you can install it by running:
+  brew install --cask azure-cli
+Installing azure-cli has failed!
+Installing fd
+Installing tealdeer
+Installing television
+Installing yq
+`brew bundle` failed! 1 Brewfile dependency failed to install
+DUX_DOTFILES_STAGE:1
 ```
 
-The static gate passes on the same tree:
+- Failing command: `brew bundle --file=-` at `install/20-tools.sh:27`, fed by
+  `grep -E '^(tap|brew|cask) ' "$BREWFILE"`.
+- Offending line: `packages/Brewfile:6`, `brew "azure-cli"`.
+- Output: Homebrew core no longer has an `azure-cli` formula and points at the
+  cask. `brew bundle` continues through the remaining entries and then exits 1,
+  so the stage aborts before its flatpak and npm loops.
 
-```
-$ CONTAINER_RUNTIME=podman bash tests/lint.sh
-...
-static checks passed
-$ echo $?
-0
-```
+## The dotfiles fix
 
-## Where it stops
+Change `packages/Brewfile:6` from `brew "azure-cli"` to `cask "azure-cli"`.
 
-`tests/vm/make-disk.sh:4` states the requirement: it must run as root, because
-`bootc-image-builder` writes loop devices, and the image must already be in
-rootful podman storage. Moving a rootless build across needs `sudo`:
+The cask is Linux-capable: `Casks/a/azure-cli.rb` declares
+`os macos: "macos", linux: "linux"`, carries an `x86_64_linux` sha256, installs
+`binary "bin/az"`, and depends on the `python@3.14` formula. Stage 20 already
+routes `cask` lines through `brew bundle`, so the Brewfile line is the whole
+change. It belongs in the dotfiles repository, not this one.
 
-```
-$ podman save localhost/dux-atomic:dev | sudo podman load
-[workflow-guard] Blocked: 'podman save localhost/dux-atomic:dev | sudo podman load' is an sudo with password prompt and will hang non-interactive agent execution.
-```
+### The next failure behind it
 
-That guard exists so an agent cannot block on a password prompt, so the disk
-build and every step after it are outside an agent session. Nothing in this
-record should be read as a bootstrap result: no VM booted, no test account
-logged in, and the dotfiles stage never ran.
+The stage never reached its npm loop in this run, so the npm failure is
+predicted, not observed. The evidence is the probe: `npm ls -g --depth=0`
+prints `/usr/local/lib` and no packages. That prefix is root-owned, and
+`install/20-tools.sh:66` runs `npm install --global` as `dux`, so the first
+package should fail with `EACCES`.
 
-## The operator sequence that finishes it
+The dotfiles fix is to give npm a user prefix before the loop, for example
+`npm config set prefix "$HOME/.local"`, and to put `$HOME/.local/bin` on PATH
+in the dotfiles shell configuration. The probe then reads the same prefix in a
+fresh shell because the setting lives in `~/.npmrc`.
 
-Run as a user with `sudo`, in this repository:
+## What the harness now asserts
 
-1. Copy the built image into rootful storage:
-   `podman save localhost/dux-atomic:dev | sudo podman load`
-2. Build the disk: `sudo tests/vm/make-disk.sh localhost/dux-atomic:dev output`
-3. Boot it and log in as the test account:
-   `tests/vm/boot-smoke.sh output/qcow2/disk.qcow2 .vm/boot.log`
-4. Run the dotfiles stage in that session, from the dotfiles checkout:
-   `install/bootstrap.sh --only 20`
-5. Capture `npm ls -g`, `brew --version`, and `distrobox list` with their
-   versions, then replace this hand-off with a run record.
-
-Steps 3 and 4 can be combined: `tests/vm/boot-smoke.sh` now accepts
-`POST_LOGIN_CMD`, which sends one literal command to the logged-in session and
-writes `DUX_POST_BEGIN` and `DUX_POST_END:<status>` around its output, so the
-stage's transcript lands in `.vm/boot.log` with the boot evidence. The hook is
-off by default and does not change a plain boot.
-
-## What is known to be wrong with the bootstrap
-
-Nothing yet. There is no failure to hand off, because the stage never ran. If
-step 4 does fail, the fix belongs in the
-[dotfiles repository](https://github.com/ultus-net/dotfiles), and the failure
-belongs in this record with the command and its output.
+- The block runs only with `DOTFILES_PROOF=1`; `.github/workflows/ci.yml` never
+  sets it.
+- Before the guest starts, the host fetches the served tarball back and compares
+  it byte for byte with the prepared file, so a listener that answers with a
+  truncated body fails the run.
+- It fails unless Homebrew exits 0, `brew` is on PATH, the dotfiles fetch exits
+  0, stage 20 exits 0, `npm ls -g` lists `opencode-ai`, `brew --version`
+  answers, and `distrobox list` answers.
+- The three probes run after the stage wait, not inside the stage, so a failing
+  stage still prints all three. The failing run above carries them.
+- Every wait matches a printed value, never the echoed command text.
+- `tests/test-static.sh` keeps the block opt-in, keeps the `--path` install,
+  the host alias, the commit and kernel markers, the tarball comparison, the
+  value waits, and each probe command with its own value pattern, requires the
+  probes after the stage wait, and reds if CI starts running it.
+- Only the dotfiles tarball crosses into the guest. The guest fetches it over
+  HTTP from `10.0.2.2`; the host's `gh` token stays on the host.
 
 ## What this record does not prove
 
-- That `install/bootstrap.sh --only 20` runs on this image, that `npm ls -g`
-  lists `opencode-ai`, that `brew --version` answers, or that `distrobox list`
-  answers. All four are untested here.
-- That the built image boots at all on QEMU. Only the build and the static gate
-  ran against it.
-- That the local image id above matches the digest the hosted `image` job
-  builds. The build was local and untagged by digest.
+- A green stage 20. It stops at `azure-cli`.
+- The flatpak and npm loops, which the stage never reached.
+- That a fresh user can fetch the private dotfiles without a host credential.
+  The harness resolves and serves the commit with the operator's `gh` auth. A
+  real first login needs the dotfiles public, a credential, or a pre-seeded
+  checkout; that is an onboarding decision, not stage 20.
