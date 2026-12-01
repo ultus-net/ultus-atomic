@@ -36,6 +36,20 @@ sudo resets the environment by default, so pass the two variables through `--pre
 
 QEMU's `virtio-vga` exposes a render node, so the greeter session starts even on a host without GL. That does not prove the greeter painted. Set `VIRTIO_GL=1` on a host with a GPU to render with GL; the test then also asserts `/dev/dri/renderD128`. Check the rendered greeter on real hardware for the final confirmation.
 
+## Dotfiles bootstrap proof
+
+`tests/vm/boot-smoke.sh` can also prove the dotfiles bootstrap on a built image (#96). It is off by default and never wired into CI: it installs Homebrew and runs the whole Brewfile over the network, so it can take an hour.
+
+```bash
+DOTFILES_PROOF=1 tests/vm/boot-smoke.sh output/qcow2/disk.qcow2 .vm/dotfiles-proof.log
+```
+
+The builder leaves the qcow2 owned by root, so copy it to a writable path first and pass that copy, for example `cp output/qcow2/disk.qcow2 .vm/dotfiles-proof.qcow2`.
+
+The dotfiles repository is private, so the host resolves the commit with an authenticated `gh`, downloads its tarball, and serves it to the guest at QEMU's host alias `10.0.2.2`. No credential enters the guest. Set `DOTFILES_REF` to prove a branch other than `main`, and `DOTFILES_HTTP_PORT` when `8765` is taken.
+
+The block installs Homebrew into `$HOME/.linuxbrew` with `--path`, because the installer clears the `HOMEBREW_PREFIX` variable. It then runs `install/bootstrap.sh --only 20` and prints the dotfiles commit, the kernel, the stage exit status, and the output and marker for `npm ls -g`, `brew --version` and `distrobox list`. A failing stage fails the boot test with its transcript. Repair the failing command in the dotfiles repository, not here; the research record names the fix.
+
 ## Graphical dogfood
 
 The headless smoke test proves the greeter session starts, not that the desktop looks right. Boot the candidate disk with a real GL display and log in through the greeter:

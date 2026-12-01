@@ -934,6 +934,27 @@ else
   echo "ok   boot-smoke.sh keeps the opt-in POST_LOGIN_CMD hook fail-closed"
 fi
 
+# #96 runs the dotfiles stage only when DOTFILES_PROOF=1, because it installs
+# Homebrew and the whole Brewfile over the network. It must stay off in CI. The
+# private dotfiles tree is served from the host, Homebrew is installed with
+# --path because the installer ignores the variable, and the block keeps the
+# three probe outputs the issue names.
+if ! grep -qF 'if [[ ${DOTFILES_PROOF:-0} == 1 ]]; then' "$boot_smoke" ||
+   ! grep -qF 'DUX_DOTFILES_STAGE:' "$boot_smoke" ||
+   ! grep -qF 'DUX_DOTFILES_FETCH:' "$boot_smoke" ||
+   ! grep -qF 'DUX_DOTFILES_NPM:ok' "$boot_smoke" ||
+   ! grep -qF 'DUX_DOTFILES_BREW:ok' "$boot_smoke" ||
+   ! grep -qF 'DUX_DOTFILES_DISTROBOX:ok' "$boot_smoke" ||
+   ! grep -qF -- '--path="$HOME/.linuxbrew"' "$boot_smoke" ||
+   ! grep -qF 'http://10.0.2.2:' "$boot_smoke" ||
+   grep -qE "wait_for 'DUX_DOTFILES_[A-Z_]+:'" "$boot_smoke" ||
+   grep -qF 'DOTFILES_PROOF' "$repo_root/.github/workflows/ci.yml"; then
+  echo "FAIL boot-smoke.sh lost the opt-in dotfiles proof, a probe, the --path install, a value wait, or CI now runs it" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the dotfiles proof stays opt-in, waits on values, and keeps its three probes"
+fi
+
 # Fixtures pin normalize_log's contract (#162): the marker run 45553885679 split
 # is joined with the kernel text gone and no second match, while adjacent guest
 # lines and a marker inside a kernel message are not counted. Both matchers must
