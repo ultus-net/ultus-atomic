@@ -162,6 +162,9 @@ fresh shell because the setting lives in `~/.npmrc`.
 
 - The block runs only with `DOTFILES_PROOF=1`; `.github/workflows/ci.yml` never
   sets it.
+- Before the guest starts, the host fetches the served tarball back and compares
+  it byte for byte with the prepared file, so a listener that answers with a
+  truncated body fails the run.
 - It fails unless Homebrew exits 0, `brew` is on PATH, the dotfiles fetch exits
   0, stage 20 exits 0, `npm ls -g` lists `opencode-ai`, `brew --version`
   answers, and `distrobox list` answers.
@@ -169,9 +172,9 @@ fresh shell because the setting lives in `~/.npmrc`.
   stage still prints all three. The failing run above carries them.
 - Every wait matches a printed value, never the echoed command text.
 - `tests/test-static.sh` keeps the block opt-in, keeps the `--path` install,
-  the host alias, the value waits, and each probe command with its own value
-  pattern, requires the probes after the stage wait, and reds if CI starts
-  running it.
+  the host alias, the commit and kernel markers, the tarball comparison, the
+  value waits, and each probe command with its own value pattern, requires the
+  probes after the stage wait, and reds if CI starts running it.
 - Only the dotfiles tarball crosses into the guest. The guest fetches it over
   HTTP from `10.0.2.2`; the host's `gh` token stays on the host.
 

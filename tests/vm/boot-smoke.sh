@@ -240,7 +240,8 @@ if [[ $login == 1 ]]; then
     qemu_extra_pids+=("$http_pid")
     proof_listening=0
     for _ in {1..25}; do
-      if curl -fsSI "http://127.0.0.1:${proof_port}/dotfiles.tar.gz" >/dev/null 2>&1; then
+      if curl -fsS "http://127.0.0.1:${proof_port}/dotfiles.tar.gz" -o "$run_dir/dotfiles-fetch-check.tar.gz" 2>/dev/null &&
+         cmp -s "$dotfiles_tar" "$run_dir/dotfiles-fetch-check.tar.gz"; then
         proof_listening=1
         break
       fi

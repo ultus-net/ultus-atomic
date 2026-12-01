@@ -46,7 +46,7 @@ DOTFILES_PROOF=1 tests/vm/boot-smoke.sh output/qcow2/disk.qcow2 .vm/dotfiles-pro
 
 The builder leaves the qcow2 owned by root, so copy it to a writable path first and pass that copy, for example `cp output/qcow2/disk.qcow2 .vm/dotfiles-proof.qcow2`.
 
-The dotfiles repository is private, so the host resolves the commit with an authenticated `gh`, downloads its tarball, and serves it to the guest at QEMU's host alias `10.0.2.2`. No credential enters the guest. Set `DOTFILES_REF` to prove a branch other than `main`, and `DOTFILES_HTTP_PORT` when `8765` is taken.
+The dotfiles repository is private, so the host resolves the commit with an authenticated `gh`, downloads its tarball, and serves it to the guest at QEMU's host alias `10.0.2.2`. The host reads the served object back and compares it with the prepared file before the guest starts, so a truncated body fails early. No credential enters the guest. Set `DOTFILES_REF` to prove a branch other than `main`, and `DOTFILES_HTTP_PORT` when `8765` is taken.
 
 The block installs Homebrew into `$HOME/.linuxbrew` with `--path`, because the installer clears the `HOMEBREW_PREFIX` variable. It then runs `install/bootstrap.sh --only 20` and prints the dotfiles commit, the kernel, the stage exit status, and the output and marker for `npm ls -g`, `brew --version` and `distrobox list`. The three probes run after the stage wait, so a failing stage still prints them. A failing stage fails the boot test with its transcript. Repair the failing command in the dotfiles repository, not here; [the run record](research/2026-11-14-dotfiles-bootstrap.md) names the fix.
 
