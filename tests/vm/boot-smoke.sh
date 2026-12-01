@@ -289,10 +289,23 @@ if [[ $login == 1 ]]; then
       exit 1
     fi
     # The three claims the issue names, each printed before its marker so the
-    # transcript carries the output and not only the verdict.
+    # transcript carries the output and not only the verdict. Each probe waits
+    # on its own value, so a hung probe fails by name instead of at the end.
     serial_write 'npm ls -g --depth=0 2>&1 | head -5; printf "DUX_DOTFILES_NPM:%s\n" "$(npm ls -g --depth=0 2>/dev/null | grep -q opencode-ai && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_NPM:(ok|missing)' 120; then
+      echo "dotfiles proof failed: the npm probe did not answer in 120s" >&2
+      exit 1
+    fi
     serial_write 'brew --version 2>&1 | head -1; printf "DUX_DOTFILES_BREW:%s\n" "$(brew --version >/dev/null 2>&1 && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_BREW:(ok|missing)' 120; then
+      echo "dotfiles proof failed: the brew probe did not answer in 120s" >&2
+      exit 1
+    fi
     serial_write 'distrobox list 2>&1 | head -5; printf "DUX_DOTFILES_DISTROBOX:%s\n" "$(distrobox list >/dev/null 2>&1 && echo ok || echo missing)"'
+    if ! wait_for 'DUX_DOTFILES_DISTROBOX:(ok|missing)' 120; then
+      echo "dotfiles proof failed: the distrobox probe did not answer in 120s" >&2
+      exit 1
+    fi
     serial_write 'printf "DUX_DOTFILES_END:%s\n" ok'
     if ! wait_for 'DUX_DOTFILES_END:ok' 180; then
       echo "dotfiles proof failed: the three probes did not finish in 180s" >&2

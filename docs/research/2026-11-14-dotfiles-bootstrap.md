@@ -61,6 +61,11 @@ full log.
 
 ## Result
 
+Every row below comes from the same boot. The stage row is the dotfiles stage's
+exit status. The three probe rows are separate commands the harness runs after
+the stage wait, so they are captured even though the stage exited 1; they are
+not stage output.
+
 | Marker | Output |
 | --- | --- |
 | `DUX_DOTFILES_BREW_INSTALL` | `0` |
@@ -160,10 +165,15 @@ fresh shell because the setting lives in `~/.npmrc`.
 - It fails unless Homebrew exits 0, `brew` is on PATH, the dotfiles fetch exits
   0, stage 20 exits 0, `npm ls -g` lists `opencode-ai`, `brew --version`
   answers, and `distrobox list` answers.
+- The three probes run after the stage wait, not inside the stage, so a failing
+  stage still prints all three. The failing run above carries them.
 - Every wait matches a printed value, never the echoed command text.
 - `tests/test-static.sh` keeps the block opt-in, keeps the `--path` install,
-  the host alias, the value waits, and the three probes, and reds if CI starts
+  the host alias, the value waits, and each probe command with its own value
+  pattern, requires the probes after the stage wait, and reds if CI starts
   running it.
+- Only the dotfiles tarball crosses into the guest. The guest fetches it over
+  HTTP from `10.0.2.2`; the host's `gh` token stays on the host.
 
 ## What this record does not prove
 
