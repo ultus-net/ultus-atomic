@@ -41,6 +41,35 @@ The image carries no `/usr/lib/bootc/install` fragment, so nothing pins the file
 
 The install writes no account. Do not reboot into the greeter yet; create the first account as described below.
 
+### The home subvolume
+
+The layout was measured on the 2026-11-09 bootc-image-builder qcow2, not on a `to-disk` install: the installer created one btrfs subvolume, `root`, and home lives inside it, so a home snapshot would copy the whole root filesystem. bootc 1.17.1 has no install-config or `repart.d` field for a subvolume, so the change below is a proposed post-install step for a `to-disk` install, and it still needs one hardware validation. The evidence is in [the install-layout record](research/2026-12-02-btrfs-install-layout.md) (#68).
+
+```bash
+root_part=$(lsblk -rno PATH,FSTYPE,LABEL | awk '$2=="btrfs" && $3=="root" {print $1; exit}')
+test -n "$root_part" || { echo "no btrfs partition labelled root" >&2; exit 1; }
+sudo mkdir -p /run/ultus-target
+sudo mount -o subvol=root "$root_part" /run/ultus-target
+sudo mkdir -p /run/ultus-target/ostree/deploy/default/var
+sudo btrfs subvolume create /run/ultus-target/ostree/deploy/default/var/home
+sudo umount /run/ultus-target
+```
+
+The root filesystem is the btrfs partition labelled `root`; the `lsblk` line finds it, and the mount uses the existing `root` subvolume. The path is the deployment var directory, `/sysroot/ostree/deploy/default/var`. A booted system mounts that directory at `/var` from the same `root` subvolume, so `/var` is not a separate filesystem. The home subvolume is nested under the deployed var path, and `/home -> var/home` resolves into it with no mount unit. A snapshot of `root` does not descend into a nested subvolume, which is the isolation the btrbk design asks for.
+
+Run these on the live host; it needs `btrfs-progs`, so install it there if missing. Do not run these disk-mutating commands in a privileged container.
+
+Validate on the first boot. `btrfs` commands that name the root filesystem target `/sysroot`, because `/` is composefs; the home subvolume is also reachable at `/var/home`.
+
+```bash
+sudo btrfs subvolume list /sysroot
+findmnt -no TARGET,SOURCE /var/home
+sudo btrfs subvolume show /var/home
+ls -ld /var /home /var/home
+```
+
+The list must name `root` and a path ending in `ostree/deploy/default/var/home`. `findmnt` prints nothing and exits 1, because the home subvolume is not a separate mount. `btrfs subvolume show /var/home` must report the `home` subvolume. `ls -ld` must print `/home -> var/home` and a directory for `/var/home`. The install step applies to the side-load path below as well, since it also runs `to-disk`.
+
 ### An unpublished image (side-load)
 
 Publication is gated until the vertical slice passes (#154), so the first EliteDesk image cannot come from GHCR. Side-load it instead: build the server image on the workstation, carry the archive to the live environment, load it into rootful podman storage, and install from that copy while recording the future GHCR reference as the update target.
