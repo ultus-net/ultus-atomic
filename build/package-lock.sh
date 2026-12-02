@@ -2,7 +2,7 @@
 # Print the installed NEVRA and origin repository of every package that was
 # installed from a non-Fedora origin repository in the built image.
 #
-#   build/package-lock.sh [image]
+#   build/package-lock.sh [image] [lock-name] [regenerate-command]
 #
 # Contract: one line per resolved NEVRA: <nevra> TAB <from_repo>.
 # Packages whose from_repo is empty, '@System', 'unknown', or a local path
@@ -13,11 +13,13 @@
 set -euo pipefail
 
 image=${1:-localhost/ultus-atomic:dev}
+lock_name=${2:-packages-common.lock}
+regenerate=${3:-just lock}
 runtime=${CONTAINER_RUNTIME:-podman}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-cat <<'HEADER'
-# manifests/packages-common.lock - regenerate with 'just lock'
+cat <<HEADER
+# manifests/${lock_name} - regenerate with '${regenerate}'
 # One line per resolved NEVRA: <nevra> TAB <from_repo>.
 # Records every package whose origin repository is not a Fedora repository.
 # COPR publishes a main repository and a dependency repository; which one

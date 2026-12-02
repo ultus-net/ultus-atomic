@@ -121,16 +121,17 @@ Acceptance: the dogfood record exists and Lutris ships behind a green assertion,
 
 ## Task 6: build the NVIDIA variant (#72)
 
-Status: the module path is decided and the akmod build runs during the image build, producing the five compiled modules unsigned; the variant is built locally but not published. CI build, lock, publish, and a hardware boot are tracked as #94; MOK enrollment is tracked as #95. See `docs/research/2026-11-14-nvidia-module-path-decision.md`.
+Status: the module path is decided and the akmod build runs during the image build, producing the five compiled modules unsigned; the variant is built locally and in the advisory `image-nvidia` CI job, and `manifests/packages-nvidia.lock` gates its third-party set. It is not published: publishing and exact publish-path equality wait on the #153/#154 gate, and the hardware boot is #94 and MOK enrollment is #95. See `docs/research/2026-11-14-nvidia-module-path-decision.md`.
 
-Files: `Containerfile.nvidia`, `manifests/packages-nvidia.txt`, `build/build-nvidia-modules.sh`, `build/check-nvidia-modules.sh`, `.github/workflows/ci.yml`, `tests/test-static.sh`, `docs/known-gaps.md`.
+Files: `Containerfile.nvidia`, `manifests/packages-nvidia.txt`, `manifests/packages-nvidia.lock`, `build/build-nvidia-modules.sh`, `build/check-nvidia-modules.sh`, `build/package-lock.sh`, `.github/workflows/ci.yml`, `tests/test-static.sh`, `tests/verify-image.sh`, `docs/known-gaps.md`.
 
 - [x] Pin the variant `FROM` by tag and digest and extend the static gate to it.
 - [x] Decide the module path: a vendor-signed module from a repository, or a documented unsigned-module exception.
 - [x] Build the variant locally. (done in #93)
-- [ ] Publish it under its own tag. (open, #94)
+- [x] Record the variant's third-party package set in `manifests/packages-nvidia.lock` and gate it in CI (#94).
+- [ ] Publish it under its own tag. (blocked on #153/#154)
 
-Acceptance: the variant builds from its own pin, the module policy is recorded, and no Secure Boot claim is made until a boot is recorded.
+Acceptance: the variant builds from its own pin, its third-party lock gates the build in CI, the module policy is recorded, and no Secure Boot claim is made until a boot is recorded.
 
 ## Task 7: project-scoped agent container (#71)
 

@@ -2,22 +2,24 @@
 # Run the built image's own lint and unit verification, then compare the
 # installed third-party packages against the lock for its role.
 #
-#   tests/verify-image.sh [--no-package-lock] [--headless] [--server] [--package-lock <lock>] [image]
+#   tests/verify-image.sh [--no-package-lock] [--headless] [--server] [--nvidia] [--package-lock <lock>] [image]
 
 set -euo pipefail
 
-usage="Usage: ${BASH_SOURCE[0]} [--no-package-lock] [--headless] [--server] [--package-lock <lock>] [image]"
+usage="Usage: ${BASH_SOURCE[0]} [--no-package-lock] [--headless] [--server] [--nvidia] [--package-lock <lock>] [image]"
 
 # Parse optional leading flags
 no_lock=0
 headless=0
 server=0
+nvidia=0
 lock_path=
 while [[ ${1:-} == --* ]]; do
   case "$1" in
     --no-package-lock) no_lock=1; shift ;;
     --headless) headless=1; shift ;;
     --server) server=1; shift ;;
+    --nvidia) nvidia=1; shift ;;
     # An explicit lock path wins over both role defaults, so a role can be
     # verified against a lock outside manifests/ without editing the script.
     --package-lock)
@@ -424,10 +426,11 @@ if (( no_lock == 1 )); then
   echo "ok   package lock comparison skipped (--no-package-lock)"
 else
   # The lock is role-dependent: the shared image records the desktop's
-  # third-party set and the server image the server's. An explicit
-  # --package-lock path wins over both defaults.
+  # third-party set, the server image the server's, and the NVIDIA variant its
+  # own. An explicit --package-lock path wins over every role default.
   lock=$repo_root/manifests/packages-common.lock
   ((server)) && lock=$repo_root/manifests/packages-server.lock
+  ((nvidia)) && lock=$repo_root/manifests/packages-nvidia.lock
   [[ -n $lock_path ]] && lock=$lock_path
   expected=$(grep -vE '^(#|$)' "$lock" || true)
   if [[ -z $expected ]]; then
