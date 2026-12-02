@@ -28,7 +28,7 @@ env:
 
 jobs:
   # Exact filter used for the NVIDIA variant gating:
-  # ^(Containerfile\.nvidia$|manifests/packages-nvidia\.txt$|manifests/packages-common\.txt$|build/|overlay/|tests/verify-image\.sh$)
+  # ^(Containerfile\.nvidia$|manifests/packages-nvidia\.txt$|manifests/packages-nvidia\.lock$|manifests/packages-common\.txt$|build/|overlay/|tests/verify-image\.sh$)
   # Push-diff fallback check literal for static tests:
   # if [[ -z "\$before" || "\$before" =~ ^0+$ ]]
   static:
@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           event="${{ github.event_name }}"
-          regex='^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-common\\.txt$|manifests/packages-desktop[.]txt$|build/|overlay/|modules/|tests/verify-image\\.sh$)'
+          regex='^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-nvidia\\.lock$|manifests/packages-common\\.txt$|manifests/packages-desktop[.]txt$|build/|overlay/|modules/|tests/verify-image\\.sh$)'
           if [[ "$event" == 'pull_request' ]]; then
             # Diff the PR range against base
             if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" | grep -Eq "$regex"; then
@@ -384,7 +384,7 @@ jobs:
         run: podman build --layers -f Containerfile.nvidia -t localhost/ultus-atomic:nvidia .
 
       - name: Verify the variant
-        run: tests/verify-image.sh --no-package-lock localhost/ultus-atomic:nvidia
+        run: tests/verify-image.sh --nvidia localhost/ultus-atomic:nvidia
 
       - name: Check the variant manifest resolved
         run: |

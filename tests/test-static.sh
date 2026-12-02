@@ -531,6 +531,33 @@ else
   fi
 fi
 
+# The NVIDIA variant installs a different manifest, so it records its own
+# third-party set rather than adopting the common lock. The image-nvidia job
+# compares it through --nvidia; this keeps the file present, headed, one pair
+# per line, and sorted like the common lock.
+variant_lock=$repo_root/manifests/packages-nvidia.lock
+if [[ ! -f $variant_lock ]]; then
+  echo "FAIL manifests/packages-nvidia.lock is missing; run 'just lock-nvidia'" >&2
+  failures=$((failures + 1))
+elif ! grep -qx "# manifests/packages-nvidia.lock - regenerate with 'just lock-nvidia'" "$variant_lock"; then
+  echo "FAIL packages-nvidia.lock does not carry its regeneration header" >&2
+  failures=$((failures + 1))
+else
+  variant_lock_data=$(grep -vE '^(#|$)' "$variant_lock" || true)
+  if [[ -z $variant_lock_data ]]; then
+    echo "FAIL packages-nvidia.lock has no package lines" >&2
+    failures=$((failures + 1))
+  elif grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$variant_lock_data"; then
+    echo "FAIL packages-nvidia.lock has a line without a single <nevra> TAB <from_repo>" >&2
+    failures=$((failures + 1))
+  elif [[ $variant_lock_data != "$(printf '%s\n' "$variant_lock_data" | LC_ALL=C sort)" ]]; then
+    echo "FAIL packages-nvidia.lock is not sorted; regenerate it with 'just lock-nvidia'" >&2
+    failures=$((failures + 1))
+  else
+    echo "ok   packages-nvidia.lock is present, headed and sorted"
+  fi
+fi
+
 # A failed regeneration must not truncate the tracked lock, and a failed
 # measurement must not be reported as drift.
 lock_recipe=$(grep -A1 '^lock:$' "$repo_root/justfile" | tail -n 1 || true)
@@ -1222,27 +1249,31 @@ elif ! git -C "$repo_root" ls-files -s -- tests/verify-headless.sh | grep -q '^1
 else
   echo "ok   ci.yml builds headless without the desktop module and asserts the image"
 fi
-# Assert the NVIDIA CI job and its gating and flags
-if ! grep -qF 'podman build --layers -f Containerfile.nvidia -t localhost/ultus-atomic:nvidia' "$workflow" ||
-   # Count the verify invocation only inside the image-nvidia job block so an
-   # identical invocation in another job does not false-red this check.
-   image_block=$(job_block image-nvidia) && \
-   [[ $(grep -cF 'tests/verify-image.sh --no-package-lock' <<<"$image_block") -ne 1 ]] || \
-   ! grep -qF "tests/verify-image.sh --no-package-lock localhost/ultus-atomic:nvidia" "$workflow" ||
-   ! grep -qF "if: needs.changes.outputs.nvidia == 'true'" "$workflow" ||
-   ! grep -qF "^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-common\\.txt$|build/|overlay/|tests/verify-image\\.sh$)" "$workflow" ||
-   # The variant manifest check reads the manifest on the runner and passes its
-   # names to rpm as arguments, so an arch-qualified name resolves and a missing
-   # one names itself on stderr.
-   ! grep -qF 'mapfile -t names < <(grep -Ev' "$workflow" ||
-   ! grep -qF 'podman run --rm localhost/ultus-atomic:nvidia rpm -q "${names[@]}"' "$workflow"; then
-  echo "FAIL ci.yml does not carry the gated image-nvidia job, the exact filter regex, or the single --no-package-lock on its verify line" >&2
+# Assert the NVIDIA CI job and its gating and flags. The variant compares its
+# own third-party lock now, so the job must name --nvidia once and must not
+# return to --no-package-lock: that flag is the skip this gate replaced.
+image_block=$(job_block image-nvidia)
+nvidia_fail=0
+grep -qF 'podman build --layers -f Containerfile.nvidia -t localhost/ultus-atomic:nvidia' "$workflow" || nvidia_fail=1
+[[ $(grep -cF 'tests/verify-image.sh --nvidia localhost/ultus-atomic:nvidia' <<<"$image_block") -eq 1 ]] || nvidia_fail=1
+grep -qF -- '--no-package-lock' <<<"$image_block" && nvidia_fail=1
+grep -qF "if: needs.changes.outputs.nvidia == 'true'" "$workflow" || nvidia_fail=1
+grep -qF "^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-nvidia\\.lock$|manifests/packages-common\\.txt$|build/|overlay/|tests/verify-image\\.sh$)" "$workflow" || nvidia_fail=1
+# The variant lock must be the default the --nvidia role selects.
+grep -qF '((nvidia)) && lock=$repo_root/manifests/packages-nvidia.lock' "$repo_root/tests/verify-image.sh" || nvidia_fail=1
+# The variant manifest check reads the manifest on the runner and passes its
+# names to rpm as arguments, so an arch-qualified name resolves and a missing
+# one names itself on stderr.
+grep -qF 'mapfile -t names < <(grep -Ev' "$workflow" || nvidia_fail=1
+grep -qF 'podman run --rm localhost/ultus-atomic:nvidia rpm -q "${names[@]}"' "$workflow" || nvidia_fail=1
+if ((nvidia_fail)); then
+  echo "FAIL ci.yml does not carry the gated image-nvidia job, its exact filter regex, or the --nvidia lock invocation without --no-package-lock" >&2
   failures=$((failures + 1))
 elif ! grep -qF 'github.event.before' "$workflow" || ! grep -qF 'if [[ -z "\$before" || "\$before" =~ ^0+$ ]]' "$workflow"; then
   echo "FAIL ci.yml lost the push diff guard: github.event.before or the empty-before fallback is missing" >&2
   failures=$((failures + 1))
 else
-  echo "ok   ci.yml carries a path-filtered image-nvidia job with the expected verify flag and regex and a push guard"
+  echo "ok   ci.yml carries a path-filtered image-nvidia job that verifies the variant lock and cannot skip it"
 fi
 
 # Assert the shared image path filter and gating
