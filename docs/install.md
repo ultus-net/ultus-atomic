@@ -124,7 +124,9 @@ This path is a one-time bootstrap, never an update channel. An `oci-archive` car
 
 Universal Blue builds this artefact for its own images, so its [`disk_config/iso-gnome.toml`](https://github.com/ublue-os/image-template/blob/main/disk_config/iso-gnome.toml) is the worked example. It enables Anaconda's Storage and Runtime modules, disables the rest, and runs a kickstart `%post` that switches the installed system to the registry reference, so day-2 updates follow the tag instead of the ISO's embedded copy. Two details differ here. Their kickstart passes `bootc switch --mutate-in-place`, which this image's bootc 1.17.1 does not accept; the equivalent is `bootc switch --transport registry <ref>`. Their GNOME module list disables `Users`, which suits an image that already ships an account but not this one; keep `Users` enabled.
 
-No ISO has been built or booted from this image, and the image ships neither `anaconda` nor `dracut-live`, so treat this path as unconfirmed.
+An ISO built from this tree booted on 2026-12-04 under QEMU UEFI and reached the interactive Anaconda language screen with `graphical` as the only kickstart entry, so the window and the first-account prompt work. The image still ships neither `anaconda` nor `dracut-live`; the builder supplies them. Treat the path as legacy rather than unconfirmed.
+
+The generated `/osbuild-base.ks` carries a `%post --erroronfail` that runs `bootc switch --mutate-in-place --transport registry <embedded ref>`. This image's bootc 1.17.1 fails that line with `error: Switching: No such file or directory (os error 2)`, and `--erroronfail` aborts the install. The 2026-12-04 build replaced that one line with `true` in place before writing the USB. A builder that stops emitting the post removes the patch. The installed system therefore keeps the ISO's embedded OCI reference, and [After first boot](#after-first-boot) needs the explicit `bootc switch --apply <registry ref>`.
 
 ```bash
 mkdir -p output
@@ -138,6 +140,8 @@ sudo podman run --rm --privileged \
 ```
 
 The build writes an installer ISO under `output`, and Anaconda can create the first account and set up LUKS during the install. Without a kickstart `%post`, the installed system keeps the ISO's embedded reference rather than the registry tag, so day-2 updates need that switch line.
+
+An Anaconda-installed bootc system fails `systemd-remount-fs.service` on every boot; the upstream ISO guide records that warning. The image ships `overlay/usr/lib/systemd/system/systemd-remount-fs.service.d/10-composefs-skip.conf`, which skips the unit only while `/` is read-only, so rebuild from this tree before installing. A running system can add the same drop-in under `/etc/systemd/system/systemd-remount-fs.service.d/` and run `systemctl daemon-reload`.
 
 ## The first account
 

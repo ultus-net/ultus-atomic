@@ -8,6 +8,12 @@ dms-greeter
 quickshell
 ghostty
 
+# Browsers: a fresh install has no Flathub app until the dotfiles bootstrap runs,
+# so the image carries Firefox and Chromium rather than leaving the desktop
+# without a browser. The first-boot Flatpak set skips both Flathub duplicates.
+firefox
+chromium
+
 # Dux applications the installer treats as optional dependencies
 dux-search
 dux-calendar

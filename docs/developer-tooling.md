@@ -110,6 +110,12 @@ dotfiles own, and the Flatpaks are the Flathub row. The inventory above is the
 
 Everything the tests above keep out of the image updates on its own cadence. Homebrew packages update without an image rebuild, a Flatpak app updates when its publisher ships, and an operations container carries the cloud CLIs that would otherwise pin `kubectl` to the OS release. The split keeps the image small and keeps a routine tool upgrade out of a deployment.
 
+## First-boot application
+
+The desktop image applies the dotfiles `Brewfile` itself, from the pinned copy at `manifests/Brewfile` (dotfiles `5780ad15`). The desktop build turns its `flatpak` stanzas into a `flatpak preinstall` declaration and ships the file at `/usr/share/ultus-atomic/Brewfile`. `flatpak-preinstall.service` applies the Flathub set on every boot, and `ultus-atomic-first-boot-tools.service` installs Homebrew and the brew, tap, cask, and npm stanzas once, as the first regular account. The units need network access and a regular account, retry a failure every five minutes, and the tools unit records completion at `/var/lib/ultus-atomic/first-boot-tools.done`.
+
+The copy applies one fix against the dotfiles commit: `azure-cli` is a cask, because Homebrew moved the formula and the dotfiles still name the old form. A future dotfiles `Brewfile` change needs a copy refresh; `tests/test-static.sh` pins the stanza counts and the three skipped Flatpaks so a refresh is a deliberate edit.
+
 ## Verification
 
 `tests/verify-image.sh` covers the layer in three ways. The manifest-wide `rpm -q --whatprovides` call proves every package name resolves in the built image. A Node check runs `node --version` and requires 22.18 or newer, because that is where the dotfiles get default TypeScript type stripping. A second check runs `npm --version` and fails when the npm package is missing, which is the failure that would silence every dotfiles npm global. `tests/test-static.sh` reds when either probe, the 22.18 floor, or either manifest name leaves the repository, so a later edit cannot drop the contract quietly.
