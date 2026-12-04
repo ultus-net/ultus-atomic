@@ -146,6 +146,8 @@ fi
 if ((!headless && !server)); then
   "$runtime" run --rm "$image" test -f /usr/share/ultus-atomic/Brewfile ||
     { echo "FAIL the image does not carry /usr/share/ultus-atomic/Brewfile" >&2; exit 1; }
+  "$runtime" run --rm "$image" test -x /usr/bin/ultus-dogfood ||
+    { echo "FAIL the image does not ship an executable /usr/bin/ultus-dogfood" >&2; exit 1; }
   preinstall_count=$("$runtime" run --rm "$image" sh -c \
     'cat /usr/share/flatpak/preinstall.d/*.preinstall' | grep -c '^\[Flatpak Preinstall ')
   if [[ $preinstall_count != 26 ]]; then

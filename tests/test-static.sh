@@ -852,6 +852,42 @@ else
   failures=$((failures + 1))
 fi
 
+# The image ships an on-hardware dogfood checker. It must read the same Brewfile
+# and exclusion list the first-boot hook applies, and it must stay a real gate
+# rather than a stub that always passes. The probes pin the expectation sources
+# and the failing exit; the image gate proves the script is present and runnable.
+dogfood=$desktop_overlay/usr/bin/ultus-dogfood
+if [[ ! -e $dogfood ]]; then
+  echo "FAIL the image ships no usr/bin/ultus-dogfood" >&2
+  failures=$((failures + 1))
+elif [[ ! -x $dogfood ]]; then
+  echo "FAIL usr/bin/ultus-dogfood is not executable" >&2
+  failures=$((failures + 1))
+else
+  dogfood_failures=0
+  for probe in \
+    '/usr/share/ultus-atomic/Brewfile' \
+    'flatpak-preinstall.service' \
+    'ultus-atomic-first-boot-tools.service' \
+    'first-boot-tools.done' \
+    'excluded=(org.mozilla.firefox org.chromium.Chromium io.github.block.Goose)' \
+    'list --formula' \
+    'list --cask' \
+    'npm ls -g' \
+    'flatpak list' \
+    'exit 1'; do
+    grep -qF -- "$probe" "$dogfood" || {
+      echo "FAIL usr/bin/ultus-dogfood dropped: ${probe}" >&2
+      dogfood_failures=1
+    }
+  done
+  if ((dogfood_failures == 0)); then
+    echo "ok   ultus-dogfood checks the Brewfile, the Flatpak set, both units and the npm globals"
+  else
+    failures=$((failures + 1))
+  fi
+fi
+
 # The greeter seeds a session choice before greetd starts, and a seeded file is
 # JSON the greeter can read.
 all_module_units=$(find "$desktop_overlay/usr/lib/systemd" -type f -name '*.service' 2>/dev/null || true)
