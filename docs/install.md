@@ -143,6 +143,8 @@ The build writes an installer ISO under `output`, and Anaconda can create the fi
 
 An Anaconda-installed bootc system fails `systemd-remount-fs.service` on every boot; the upstream ISO guide records that warning. The image ships `overlay/usr/lib/systemd/system/systemd-remount-fs.service.d/10-composefs-skip.conf`, which skips the unit only while `/` is read-only, so rebuild from this tree before installing. A running system can add the same drop-in under `/etc/systemd/system/systemd-remount-fs.service.d/` and run `systemctl daemon-reload`.
 
+An Anaconda-installed bootc system also fails `bootloader-update.service`. bootc runs bootupd only at install time and never runs `bootupctl update` afterwards, so the unit has no adopted bootloader to update. The image ships `overlay/etc/systemd/system/bootloader-update.service` as a mask pointing at `/dev/null`, which is the Fedora-documented way to disable automatic bootloader updates. Until an automatic path is proven, update the bootloader manually with `sudo bootupctl update`. A running system can add the same mask under `/etc/systemd/system/` and run `systemctl daemon-reload`.
+
 ## The first account
 
 The image ships no account and no password, and `sshd` is disabled, so there is no SSH or root console to log in to. The supported way to create the first account is a one-time boot with `systemd.debug_shell` on the kernel command line. It starts `debug-shell.service` and a root shell on tty9.

@@ -303,6 +303,13 @@ if [[ $state != disabled ]]; then
   echo "FAIL sshd.service is '${state}', expected disabled" >&2
   exit 1
 fi
+# bootc runs bootupd only at install time and never runs bootupctl update after,
+# so the base's enabled unit fails on a first boot. The overlay masks it.
+state=$("$runtime" run --rm "$image" systemctl is-enabled bootloader-update.service 2>&1 || true)
+if [[ $state != masked ]]; then
+  echo "FAIL bootloader-update.service is '${state}', expected masked" >&2
+  exit 1
+fi
 # The spec bakes Tailscale into every role, so the daemon is enabled in every
 # image. The package is in the shared manifest and the block above resolves it.
 # Enabling the unit joins no tailnet (#151).

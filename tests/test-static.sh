@@ -841,6 +841,10 @@ if ((provision_failures == 0)); then
       provision_failures=1
     }
   done
+  grep -qF 'ExecStartPre=/usr/bin/curl' "$flatpak_preinstall_unit" || {
+    echo "FAIL flatpak-preinstall.service has no connectivity gate" >&2
+    provision_failures=1
+  }
   grep -qx 'chromium' "$desktop_manifest" || {
     echo "FAIL packages-desktop.txt does not install chromium" >&2
     provision_failures=1
@@ -1244,6 +1248,21 @@ elif ! grep -qxF 'ConditionPathIsReadWrite=/' "$remount_dropin"; then
   failures=$((failures + 1))
 else
   echo "ok   the systemd-remount-fs drop-in skips only a read-only /"
+fi
+
+# bootc runs bootupd only at install time and never runs bootupctl update
+# afterwards, so the bootupd unit fails on a bootc system without an adopted
+# bootloader. Fedora documents masking the unit to disable automatic updates,
+# so the image masks it and leaves bootloader updates as a manual step.
+bootloader_mask=$repo_root/overlay/etc/systemd/system/bootloader-update.service
+if [[ ! -L $bootloader_mask ]]; then
+  echo "FAIL bootloader-update.service is not masked in the overlay" >&2
+  failures=$((failures + 1))
+elif [[ $(readlink "$bootloader_mask") != /dev/null ]]; then
+  echo "FAIL bootloader-update.service mask does not point at /dev/null" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   bootloader-update.service is masked so bootupd cannot fail a boot"
 fi
 
 # The image enables firewalld and the overlay replaces the public zone with a
