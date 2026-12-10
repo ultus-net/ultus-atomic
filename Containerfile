@@ -22,7 +22,9 @@ COPY modules/desktop /modules/desktop
 # The base floats on the latest tag. A weekly scheduled build rebuilds from the
 # newest Fedora base and promotes on green (#195). The registry is fixed in name
 # only: quay drops the previous daily digest, Fedora's registry keeps it.
-# tests/test-static.sh asserts the repository and tag.
+# tests/test-static.sh asserts the repository and tag. DL3007 asks for a release
+# pin; that is the pin this design rejects (#195).
+# hadolint ignore=DL3007
 FROM registry.fedoraproject.org/fedora-bootc:latest
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \

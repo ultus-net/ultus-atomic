@@ -11,7 +11,8 @@ COPY overlay /overlay
 COPY modules/server /modules/server
 
 # The base floats on the latest tag. tests/test-static.sh asserts the repository
-# and tag.
+# and tag. DL3007 asks for a release pin; that is the pin this design rejects.
+# hadolint ignore=DL3007
 FROM registry.fedoraproject.org/fedora-bootc:latest
 
 # The extra manifest is installed after the shared set by build/common.sh, so
