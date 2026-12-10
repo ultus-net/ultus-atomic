@@ -11,6 +11,14 @@ The EliteDesk runs one bootc image that carries the agent workloads and a servic
 
 Each service carries its runtime and dependencies inside its own container image. The host image provides Podman, systemd, the overlay, restic, and the declarative definitions. It installs no service package. The OS stays thin: the base carries the runtime, a role module carries that host's definitions, and each container carries its service's dependencies.
 
+Three design tests decide every trade-off below. They are the intent this spec is held to.
+
+| Test | Means | Fails when |
+| --- | --- | --- |
+| Slim | the host image installs no service package, and its dependencies live in the container | a module installs a runtime |
+| Floating | no image is pinned anywhere, and a version moves by pull, not by edit | a digest or a lock survives |
+| Modular and disposable | a component is added or removed without editing another component's definition | a central unit names a specific service |
+
 ## Why now
 
 The tree pins the base by digest, records a digest per agent workload, keeps three package locks, runs a repin workflow, and carries a digest-move service. Each one is work the operator does not want, and each one blocks the auto-update model. A service stack added on top would inherit all of it. Removing the pin machinery first makes the services ordinary tag-and-pull workloads.
@@ -21,7 +29,7 @@ The tree pins the base by digest, records a digest per agent workload, keeps thr
 2. The pin machinery is deleted: base pin assertions, the repin workflow, the Dependabot base entry, the package locks and their scripts, the workload digest records, the digest-move service and its test, and the publish NEVRA gate.
 3. A weekly scheduled build rebuilds from `:latest`, runs the existing gates, and promotes automatically when they pass.
 4. `modules/services` ships Forgejo and gitout as Quadlets, with no host packages.
-5. The overlay join and the ingress table are separate, so a later overlay change touches one unit.
+5. The overlay join and the per-service fragments are separate, so an overlay change touches the join and a service change touches one fragment file.
 6. The nightly backup covers the service data and stops Forgejo for a consistent snapshot.
 7. The EliteDesk hardware run covers both services (#139).
 
@@ -32,7 +40,7 @@ The tree pins the base by digest, records a digest per agent workload, keeps thr
 - A desktop or workstation image change.
 - A move to Headscale or NetBird.
 - A shipped container signing policy (#4).
-- The GitHub Actions SHA pins and linter image pins. They are CI tooling, not image versions.
+- The GitHub Actions SHA pins. They stay pinned, because a moved action is a supply-chain risk, not an image version. The linter *images* in `tests/lint.sh` are image versions and float by tag with everything else.
 
 ## Anti-goals
 
@@ -41,7 +49,7 @@ The tree pins the base by digest, records a digest per agent workload, keeps thr
 - A service binds a wired interface.
 - A scheduled build promotes without the signature and attestation jobs.
 - `modules/services` installs a package.
-- The agent isolation test stops parsing the units it parses today.
+- The agent isolation test changes. It keeps parsing the explicit units; #197 moves it to the generated Quadlets.
 
 ## Constraints
 
@@ -57,7 +65,7 @@ The tree pins the base by digest, records a digest per agent workload, keeps thr
 
 1. Quadlets are the unit of homelabbing, for the pattern and for these services.
 2. Services use `AutoUpdate=registry`.
-3. Ingress is tailnet-native now, with the join and ingress table split so Caddy can replace the table later.
+3. Ingress is tailnet-native now, with the join and the per-service fragments split so Caddy can replace the readers later.
 4. The Forgejo runner waits (#194).
 5. v1 is Forgejo and gitout.
 6. The nightly backup stops Forgejo.
@@ -83,7 +91,7 @@ The tree pins the base by digest, records a digest per agent workload, keeps thr
 - `tailscale serve` with one port per service. Chosen.
 - Caddy on the LAN. Rejected for v1: a second door and a certificate story.
 - Caddy behind `tailscale serve`. Rejected: a tailnet has one DNS name per node, so Caddy can only route by path, and path routing breaks apps with absolute URLs.
-- The join and ingress table are split either way.
+- The join and the per-service fragments are split either way.
 
 ### Repo fit
 
@@ -105,10 +113,12 @@ Three layers, each with one job:
 | Layer | Carries | Does not carry |
 | --- | --- | --- |
 | Base image | kernel, systemd, Podman, Tailscale, restic | service runtimes |
-| Role module | units, Quadlets, build hooks, ingress fragments | packages |
+| Role module | units, Quadlets, build hooks, per-service fragments | packages |
 | Container image | the service and its dependencies | host access |
 
 A service runs as the `services` user and sees only the data trees its unit mounts. The agent workloads keep the `agents` user and their own trees. Neither user can read the other's data. The host image is thin because every service dependency is behind a container boundary.
+
+Disposability is at the data boundary, and the definition is image-baked. Adding or removing a service edits `modules/services`, rebuilds `Containerfile.server`, and reboots the host. The state on `/var/srv` survives that, and the restore drill proves a wiped tree comes back. So a component is disposable in the sense that its data is replaceable and the host is rebuilt from the image, never repaired in place. Changing what a service *is* is a host rebuild by design, not a live operation.
 
 ### Image model
 
@@ -154,6 +164,8 @@ The agent units keep their explicit `podman run` form, because the isolation tes
 - The image default becomes a tag, and `EnvironmentFile=-/var/srv/ultus/workloads.env` stays as the operator escape hatch.
 - Each `podman run` gains `--label io.containers.autoupdate=registry`, which is the explicit-unit equivalent of the Quadlet field.
 
+The two container models are interim. The agent units move to Quadlets in #197, which also moves the isolation assertions onto the generated units. That migration is not part of this spec, because it would mix a hardening change with the float refactor.
+
 `podman-auto-update.timer` becomes a shipped, asserted unit. A drop-in adds `--rollback` to `podman-auto-update.service`.
 
 The OpenCode workload image publishes `:latest` on a green main build. Without that, `AutoUpdate=registry` would pull a stale image forever.
@@ -178,6 +190,8 @@ The NEVRA step is removed. The signature, SBOM, and provenance steps stay.
 
 `promote` runs after `verify` when the event is `schedule`, so a weekly build that passes every gate moves `latest` by itself. A push run keeps manual promotion.
 
+The host already consumes the promoted image. `bootc-fetch-apply-updates.service.d/download-only.conf` downloads `latest` and `ultus-update-window.service` applies it inside the maintenance window, so a green weekly promote reaches the host with no operator action. This spec changes nothing there; the weekly schedule makes that existing path fire with a fresh base.
+
 The `changes` job already treats a non-push, non-PR event as a full match, so the scheduled run rebuilds every image.
 
 ### Service module
@@ -191,26 +205,36 @@ modules/services/
   usr/lib/systemd/system/gitout.timer
   usr/share/containers/systemd/forgejo.container
   usr/share/containers/systemd/gitout.container
-  usr/share/ultus/ingress.d/forgejo.conf
+  usr/share/ultus/services.d/forgejo.conf
 ```
 
 The module ships no package. Forgejo's database and web server, and gitout's runtime, live in their images.
 
 `60-services.sh`, the module's build hook, enables `gitout.timer` and `ultus-ingress.service`, asserts both, and asserts the two `.container` files exist. It also enables and asserts `podman-auto-update.timer`. These are additions the rollout makes, not checks that exist in the tree today.
 
-### Ingress split
+### Per-service fragments
 
-`ultus-tailnet` becomes join-only: it joins the tailnet, turns on Tailscale SSH, and does not publish surfaces.
-
-A new `ultus-ingress.service` runs after `ultus-tailnet.service`. It reads every `*.conf` under `/usr/share/ultus/ingress.d/`, rejects a duplicate port, and applies one mount per file:
+A service that exposes a port or a probe ships one fragment, `usr/share/ultus/services.d/<name>.conf`. Three central units read it, so none names a service directly. This is the modular-disposable test in practice: adding a service adds one file, and removing it removes one.
 
 ```text
-tailscale serve --bg --https=<port> http://127.0.0.1:<port>
+name=forgejo
+listen_port=3000
+target_port=3000
+health_path=/api/healthz
+quiesce=true
 ```
 
-It runs `tailscale serve reset` first, so the fragments are the whole state and a removed fragment stops being served. `RemainAfterExit=yes` is correct here, because the unit is a one-shot state marker and no timer drives it.
+`ultus-tailnet` stays join-only: it joins the tailnet, turns on Tailscale SSH, and does not publish surfaces. A new `ultus-ingress.service` runs after it, reads every fragment, rejects a duplicate `listen_port`, and applies one mount per fragment:
 
-The existing agent surfaces move to fragments under `modules/server/usr/share/ultus/ingress.d/`. Forgejo adds its own fragment under `modules/services`. A static test parses every fragment and fails on a non-loopback target, a duplicate port, or a missing fragment for a running service.
+```text
+tailscale serve --bg --https=<listen_port> http://127.0.0.1:<target_port>
+```
+
+`ultus-health` probes `http://127.0.0.1:<target_port><health_path>` for every fragment that sets a `health_path`, and accepts `200` or `401`. That matches the current probe, which treats a credential prompt as healthy. `ultus-backup` stops every unit whose fragment sets `quiesce=true` and restarts each on exit. A service with no port and no probe needs no fragment; gitout is one.
+
+Before the reset, `ultus-ingress.service` refuses to continue when `tailscale serve status` lists a `listen_port` no fragment declares, so an operator's hand-added mount is never silently dropped. The fragments are then the single writer of the table. It runs `tailscale serve reset` first, so a removed fragment stops being served. `RemainAfterExit=yes` is correct here, because the unit is a one-shot state marker and no timer drives it.
+
+The existing agent surfaces move to fragments under `modules/server/usr/share/ultus/services.d/`. Forgejo adds its own under `modules/services`. A static test parses every fragment and fails on a non-loopback target, a duplicate `listen_port`, a `quiesce=true` for a service with no unit, or a running service with a port but no fragment.
 
 ### Forgejo
 
@@ -248,7 +272,9 @@ sudo podman exec -u git forgejo \
   forgejo admin user create --admin --username operator --email operator@example.com
 ```
 
-Health is a host-side probe in `ultus-health`, not a container healthcheck, because the image may not carry a probe binary. The probe accepts `200` from `http://127.0.0.1:3000/api/healthz`.
+Health is a host-side probe in `ultus-health`, not a container healthcheck, because the image may not carry a probe binary. `ultus-health` reads `health_path` from the Forgejo fragment and accepts `200` from `http://127.0.0.1:3000/api/healthz`.
+
+`:latest` means a Forgejo major arrives on a weekly promote, and a major can migrate the schema. The nightly backup and the restore drill are the recovery path. This spec accepts that risk rather than holding the tag to a major, because the intent is floating by design.
 
 ### gitout
 
@@ -324,9 +350,9 @@ Both are inside the backup on purpose. A restored host needs them to come back.
 
 ### Backup
 
-`ultus-backup.service` gains `forgejo.service` in `ExecStartPre` and `ExecStopPost`, so Forgejo is stopped for the restic read and restarted on every exit path. gitout is a one-shot and needs no stop.
+`ultus-backup` reads the `services.d/*.conf` fragments and stops every unit whose fragment sets `quiesce=true` before the restic read, restarting each on every exit path. Forgejo sets `quiesce=true`; gitout is a one-shot and sets none. `ultus-backup.service` therefore names no service.
 
-`ultus-backup` adds `/var/srv/forgejo` and `/var/srv/gitout` to the restic paths. The retention policy is unchanged.
+`ultus-backup` also adds `/var/srv/forgejo` and `/var/srv/gitout` to the restic paths. The retention policy is unchanged.
 
 ### Hardware test
 
@@ -346,7 +372,7 @@ The runner stays absent. #194 owns it.
 1. **Float the base.** Change the three Containerfiles, replace the pin assertion in `tests/test-static.sh`, delete `repin-base.yml` and the Dependabot base entry. Update README, `docs/build.md`, `docs/ci.md`, `docs/known-gaps.md`, and CHANGELOG.
 2. **Float the workloads.** Change the unit defaults to tags, add the auto-update labels, delete the digest records, the digest-move service and test, the package locks and lock scripts, the publish NEVRA gate, and the lock targets. Update README, `docs/server.md`, `docs/build.md`, and CHANGELOG.
 3. **Schedule and promote.** Add the weekly cron, dated tags, auto-promote on green, and publication of the OpenCode workload image. Update `docs/ci.md` and CHANGELOG.
-4. **Add the service module.** Forgejo, gitout, the ingress split, the data prepare change, the backup change, and the hardware test. Update `docs/server.md` and CHANGELOG.
+4. **Add the service module.** Forgejo, gitout, the per-service fragments, the data prepare change, the backup change, and the hardware test. Update `docs/server.md` and CHANGELOG.
 5. **Update the overview.** README status table and `docs/known-gaps.md`.
 
 Each PR carries one logical change and links its work item.
@@ -359,8 +385,9 @@ Each PR carries one logical change and links its work item.
 - Add the `podman-auto-update.service` drop-in with `--rollback`.
 - Confirm the gitout config schema at the tag in use (`version = 0`, `[github]`, `[github.clone]`).
 - Decide the gitout disk budget. Starred repositories can be large, and restic will carry them.
-- Confirm that `tailscale serve reset` is safe beside any serve mounts the operator adds by hand.
 - Confirm that `AutoUpdate=registry` on a timer-driven oneshot does not start it outside the timer in the shipped Podman version.
-- Add the ingress fragment test.
+- Replace the hardcoded `probe` lines in `ultus-health` and the `forgejo.service` `ExecStartPre` in `ultus-backup` with the fragment readers.
+- Implement the foreign-mount guard in `ultus-ingress.service`, and confirm `tailscale serve status` is parseable for it.
+- Add the fragment test that covers ingress, health, and backup readers.
+- Float the linter image tags in `tests/lint.sh` and drop their digests.
 - Update `tests/lint.sh` for the deleted and added scripts.
-- Decide whether the Forgejo major jump, when `:latest` crosses one, needs a documented migration step before the weekly promotion.
