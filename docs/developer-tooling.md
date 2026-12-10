@@ -9,8 +9,8 @@ Apply these tests in order and deliver the tool by the first one that matches. T
 | Test | Delivery | Why this layer |
 | --- | --- | --- |
 | Needs root, a kernel capability, or early boot | Image | Nothing else exists before the boot finishes. `tcpdump` and `strace` are examples |
-| Fedora packages it and the image needs it: before the first login, on a broken machine, or at the version the build and tests use | Image, recorded in the lock | Fedora signs it and the lock pins the NEVRA. The image may also assert it at runtime |
-| A cloud or operations CLI | A pinned `podman` container | Digest-pinned, no host mutation, and its own cadence. See [the agent container](agent-container.md) for the isolation rules |
+| Fedora packages it and the image needs it: before the first login, on a broken machine, or at the version the build and tests use | Image | Fedora signs it. The image may also assert it at runtime |
+| A cloud or operations CLI | A `podman` container | Floating on a tag, no host mutation, and its own cadence. See [the agent container](agent-container.md) for the isolation rules |
 | A GUI application | Flathub | Sandboxed, updated by its publisher, no host package licence burden |
 | User-level CLI that Fedora does not package | Homebrew, from the dotfiles `Brewfile` | No root and one prefix, and the alternative is nothing. Check with `dnf5 repoquery --available <name>` before choosing it |
 | User-level CLI that Fedora packages and the dotfiles already deliver | Grandfathered: the dotfiles `Brewfile`, until the dotfiles move it | The `Brewfile` is the pin, the tool has no boot dependency, and moving it is a dotfiles change under the #70 hand-off. The row exists so the inventory can record the divergence instead of implying Fedora owns the tool. The cloud-CLI row above already claims `gh`, `glab`, and `azure-cli`, so this row never places them |
@@ -43,9 +43,9 @@ The table below is the result of applying the tests above, not a second policy.
 | `podman`, `skopeo`, `python3`, `openssh-clients`, `jq`, `curl`, `unzip`, `bind-utils`, `socat` | Base image | Inherited from `fedora-bootc:45` and asserted by the manifest-wide `rpm -q --whatprovides` check |
 | `fd`, `starship`, `go` (Fedora's `golang`) | Homebrew, through the dotfiles `Brewfile` | The approved design reuses the dotfiles copies (`docs/superpowers/specs/2026-11-09-dux-atomic-design.md`, "Reuse existing atuin, starship, zoxide, fd, ripgrep"), and Fedora 45 carries none of these three names: `fd` and `go` answer only as `fd-find` and `golang`, which are different packages |
 | `atuin`, `bash-preexec`, `chezmoi`, `direnv`, `git-credential-oauth`, `rclone`, `ripgrep`, `restic`, `shellcheck`, `stress-ng`, `ugrep`, `yq`, `zoxide`, `charmbracelet/tap/crush` | Homebrew, through the dotfiles `Brewfile`, grandfathered | Fedora 45 packages all but `crush`, and the `Brewfile` installs every one of them. The placement rule gains the grandfather row above rather than moving fourteen tools the dotfiles own (#82) |
-| `gh`, `glab`, `azure-cli` | Homebrew today, while the cloud-CLI row assigns a pinned container | Fedora 45 packages all three. The rule claims them for the container row, the dotfiles still install them by Homebrew, and the divergence is recorded here rather than resolved: the `Brewfile` is the dotfiles' file (#70) |
+| `gh`, `glab`, `azure-cli` | Homebrew today, while the cloud-CLI row assigns a container | Fedora 45 packages all three. The rule claims them for the container row, the dotfiles still install them by Homebrew, and the divergence is recorded here rather than resolved: the `Brewfile` is the dotfiles' file (#70) |
 | `lazygit`, `yazi` | Homebrew, through the dotfiles | Proposed by the design spec, but Fedora 45 carries neither and the dotfiles `Brewfile` does not list them yet |
-| `kubectl`, `helm`, `OpenTofu`, cloud CLIs, `k9s`, `stern`, `kubectx` | A pinned operations container, run with `podman` | The design keeps the host image free of cloud SDKs and gives them their own update cadence |
+| `kubectl`, `helm`, `OpenTofu`, cloud CLIs, `k9s`, `stern`, `kubectx` | A floating operations container, run with `podman` | The design keeps the host image free of cloud SDKs and gives them their own update cadence |
 | Zed, Bitwarden, Obsidian, Zen Browser, Discord, Spotify | Flathub at first login | User GUI applications, recorded in [Applications](applications.md) |
 
 This table names the tools whose delivery the policy decides. The inventory below
@@ -114,7 +114,7 @@ Everything the tests above keep out of the image updates on its own cadence. Hom
 
 `tests/verify-image.sh` covers the layer in three ways. The manifest-wide `rpm -q --whatprovides` call proves every package name resolves in the built image. A Node check runs `node --version` and requires 22.18 or newer, because that is where the dotfiles get default TypeScript type stripping. A second check runs `npm --version` and fails when the npm package is missing, which is the failure that would silence every dotfiles npm global. `tests/test-static.sh` reds when either probe, the 22.18 floor, or either manifest name leaves the repository, so a later edit cannot drop the contract quietly.
 
-`manifests/packages-common.lock` records the Fedora NEVRA of each new name. Fedora lines float with the updates repository, so the lock is a record rather than a drift gate for them, as [Build](build.md) explains.
+Every image version floats, so there is no package lock. The manifest name is the statement, and `tests/verify-image.sh` asserts the name resolves in the built image, as [Build](build.md) explains.
 
 `tests/test-static.sh` also anchors this page. It compares the ordered delivery paths in the placement table against the expected sequence, so a reorder, a removal, or a reworded path reds, and it reds when the `dnf5` check, the support-tier boundary, or the research record this page links disappears. It is a presence and order check, not a reading of the policy's meaning.
 

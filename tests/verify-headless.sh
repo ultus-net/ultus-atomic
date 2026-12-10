@@ -20,9 +20,8 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 [[ -s $path_list ]] || { echo "FAIL the module path list is empty or missing: $path_list" >&2; exit 1; }
 
 # Removing a module must not change the rest of the image, so run the shared
-# assertions from the image verifier. It skips the desktop contract and the
-# package lock, both of which describe the set the module installs.
-"$repo_root/tests/verify-image.sh" --headless --no-package-lock "$image"
+# assertions from the image verifier. It skips the desktop contract.
+"$repo_root/tests/verify-image.sh" --headless "$image"
 echo "ok   the headless image keeps the shared behaviour the image verifier asserts"
 
 # Every file the module ships must be absent. The list comes from the tree, so

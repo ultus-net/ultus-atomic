@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/test-static.sh — cheap sanity checks for the image definition.
-# The base tag, the package manifest and the package lock are gates here; the
-# image build and tests/verify-image.sh prove the resolved package set.
+# The base tag and the package manifest are gates here; the image build and
+# tests/verify-image.sh prove the resolved package set.
 
 set -euo pipefail
 
@@ -184,106 +184,60 @@ else
   echo "ok   the server boot test skips the session API on TCG and says so"
 fi
 
-# One digest record per workload, each authoritative. A unit cannot read a
-# repository file at runtime, so the unit default carries a copy, and the boot
-# test carries its own so a digest move cannot change the probe under it
-# (#184, #185).
+# The workloads float on tags. A digest record would pin what the design moves
+# by pull (#195), so the workload references must be tag-based end to end: the
+# two units, the workload Containerfile, the server boot smoke, the workload
+# workflow, and the workload healthcheck.
 #
-# The workload Containerfile is not under the repo root, so the
-# Containerfile* single-base rule above never sees it: it pins a different base
-# and is checked separately here.
-workload_digest_file=$repo_root/containers/opencode/digest
-hermes_digest_file=$repo_root/containers/hermes/digest
+# The workload Containerfile is not under the repo root, so the Containerfile*
+# single-base rule above never sees it: it uses a different base and is checked
+# separately here.
 workload_containerfile=$repo_root/containers/opencode/Containerfile
-workload_digest=
-hermes_digest=
-if [[ -f $workload_digest_file ]]; then
-  workload_digest=$(grep -hEo '^sha256:[0-9a-f]{64}$' "$workload_digest_file" | head -1 || true)
-fi
-if [[ -f $hermes_digest_file ]]; then
-  hermes_digest=$(grep -hEo '^sha256:[0-9a-f]{64}$' "$hermes_digest_file" | head -1 || true)
-fi
-floating=$(grep -hE '^Environment=(OPENCODE|HERMES)_IMAGE=' "$repo_root"/modules/server/usr/lib/systemd/system/*.service \
-  | grep -vE '@sha256:[0-9a-f]{64}$' || true)
-if [[ ! -f $workload_digest_file ]]; then
-  echo "FAIL containers/opencode/digest is missing" >&2
+workload_workflow=$repo_root/.github/workflows/workload-image.yml
+workload_healthcheck=$repo_root/containers/opencode/healthcheck.sh
+workload_files=(
+  "$opencode_unit"
+  "$hermes_unit"
+  "$workload_containerfile"
+  "$server_boot_test"
+  "$workload_workflow"
+  "$workload_healthcheck"
+)
+digest_refs=$(grep -hE '@sha256:[0-9a-f]{64}' "${workload_files[@]}" || true)
+workload_tag=$(grep -hoE '^Environment=OPENCODE_IMAGE=[^ ]+:prod$' "$opencode_unit" | sed 's/^Environment=OPENCODE_IMAGE=//')
+if [[ -e $repo_root/containers/opencode/digest || -e $repo_root/containers/hermes/digest ]]; then
+  echo "FAIL a workload digest record survives; the workloads float (#195)" >&2
   failures=$((failures + 1))
-elif (( $(grep -cE '^sha256:[0-9a-f]{64}$' "$workload_digest_file") != 1 )); then
-  echo "FAIL containers/opencode/digest must carry exactly one sha256: line" >&2
+elif [[ -n $digest_refs ]]; then
+  echo "FAIL a workload reference still pins a digest: ${digest_refs}" >&2
   failures=$((failures + 1))
-elif [[ ! -f $hermes_digest_file ]]; then
-  echo "FAIL containers/hermes/digest is missing" >&2
+elif [[ -z $workload_tag ]]; then
+  echo "FAIL opencode.service does not float its image on the :prod tag" >&2
   failures=$((failures + 1))
-elif (( $(grep -cE '^sha256:[0-9a-f]{64}$' "$hermes_digest_file") != 1 )); then
-  echo "FAIL containers/hermes/digest must carry exactly one sha256: line" >&2
+elif ! grep -qE '^Environment=HERMES_IMAGE=[^ ]+:latest$' "$hermes_unit"; then
+  echo "FAIL hermes.service does not float its image on a :latest tag" >&2
   failures=$((failures + 1))
-elif ! grep -qE "^Environment=OPENCODE_IMAGE=[^ ]+@${workload_digest}$" "$opencode_unit"; then
-  echo "FAIL opencode.service does not pin ${workload_digest} from containers/opencode/digest" >&2
+elif ! grep -qxF "devbox_image=${workload_tag}" "$server_boot_test"; then
+  echo "FAIL the server boot smoke does not run the same floating image as opencode.service" >&2
   failures=$((failures + 1))
-elif ! grep -qE "^devbox_image=[^ ]+@${workload_digest}$" "$server_boot_test"; then
-  echo "FAIL boot-smoke-server.sh does not pin ${workload_digest} from containers/opencode/digest" >&2
+elif ! grep -qF -- '--label io.containers.autoupdate=registry' "$opencode_unit"; then
+  echo "FAIL opencode.service does not opt its container into podman auto-update" >&2
   failures=$((failures + 1))
-elif ! grep -qE "^Environment=HERMES_IMAGE=[^ ]+@${hermes_digest}$" "$hermes_unit"; then
-  echo "FAIL hermes.service does not pin ${hermes_digest} from containers/hermes/digest" >&2
+elif ! grep -qF -- '--label io.containers.autoupdate=registry' "$hermes_unit"; then
+  echo "FAIL hermes.service does not opt its container into podman auto-update" >&2
   failures=$((failures + 1))
-elif [[ -n $floating ]]; then
-  echo "FAIL a server unit runs a floating workload tag: ${floating}" >&2
-  failures=$((failures + 1))
-elif ! grep -qE '^FROM [^ ]+@sha256:[0-9a-f]{64}$' "$workload_containerfile"; then
-  echo "FAIL containers/opencode/Containerfile does not pin its base by digest" >&2
+elif ! grep -qxF 'FROM registry.fedoraproject.org/fedora-toolbox:latest' "$workload_containerfile"; then
+  echo "FAIL containers/opencode/Containerfile does not float its base on the fedora-toolbox:latest tag" >&2
   failures=$((failures + 1))
 elif grep -qE '^ARG BASE=' "$workload_containerfile"; then
   echo "FAIL containers/opencode/Containerfile hides the base behind an ARG, which no reader can resolve" >&2
   failures=$((failures + 1))
 else
-  echo "ok   both workload digest records, their units and the server boot test agree, and no workload tag floats"
-fi
-
-# The digest update path: root on the host moves one workload without an OS
-# rebuild, and a bad pull or an unhealthy start leaves the old image running
-# (#185). The unit must stay static, because an enabled or timer-driven update
-# would adopt a new image with nobody watching.
-workload_update_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-workload-update.service
-workload_update_script=$repo_root/modules/server/usr/libexec/ultus/ultus-workload-update
-if [[ ! -f $workload_update_script || ! -f $workload_update_unit ]]; then
-  echo "FAIL the workload update path is missing its unit or its script" >&2
-  failures=$((failures + 1))
-elif grep -qE '^\[Install\]' "$workload_update_unit"; then
-  echo "FAIL ultus-workload-update.service installs itself, so a boot could move a workload unattended" >&2
-  failures=$((failures + 1))
-elif [[ -f $repo_root/modules/server/usr/lib/systemd/system/ultus-workload-update.timer ]]; then
-  echo "FAIL ultus-workload-update.timer exists, so a schedule could move a workload unattended" >&2
-  failures=$((failures + 1))
-elif ! grep -qx 'ExecStart=/usr/libexec/ultus/ultus-workload-update' "$workload_update_unit"; then
-  echo "FAIL ultus-workload-update.service does not run the update script" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$workload_update_unit"; then
-  echo "FAIL ultus-workload-update.service would run against an unmounted /var/srv" >&2
-  failures=$((failures + 1))
-elif ! grep -qE '^ReadWritePaths=.*/var/srv/ultus' "$workload_update_unit" ||
-     ! grep -qE '^ReadWritePaths=.*/var/lib/agents' "$workload_update_unit" ||
-     ! grep -qE '^ReadWritePaths=.*/run/user/1000' "$workload_update_unit"; then
-  echo "FAIL ultus-workload-update.service does not grant write access to every tree the update writes: the record and override, the agents image store, and its runtime directory" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'runuser -u agents' "$workload_update_script"; then
-  echo "FAIL ultus-workload-update does not pull in the store the workloads run from" >&2
-  failures=$((failures + 1))
-elif ! grep -qF '@sha256:[0-9a-f]{64}$' "$workload_update_script"; then
-  echo "FAIL ultus-workload-update does not require a digest, so a tag can move under the unit" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'mv -f "$tmp" "$env_file"' "$workload_update_script"; then
-  echo "FAIL ultus-workload-update does not replace the override atomically" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'wait_healthy' "$workload_update_script"; then
-  echo "FAIL ultus-workload-update does not check the new image answers" >&2
-  failures=$((failures + 1))
-else
-  echo "ok   the workload update path runs only when root starts it and restores the previous image on a bad start"
+  echo "ok   every workload reference floats on tags, matches the unit, and opts into podman auto-update"
 fi
 
 # The workload image builds in its own workflow, and that workflow must not
 # publish: nothing publishes before the #154 gate passes (#185).
-workload_workflow=$repo_root/.github/workflows/workload-image.yml
 if [[ ! -f $workload_workflow ]]; then
   echo "FAIL .github/workflows/workload-image.yml is missing" >&2
   failures=$((failures + 1))
@@ -497,104 +451,6 @@ else
   failures=$((failures + 1))
 fi
 
-# The lock records every installed package whose origin repository is not a
-# Fedora repository, so a Fedora updates bump cannot red it. tests/verify-image.sh
-# compares the whole recorded set against the generator's measurement.
-lock=$repo_root/manifests/packages-common.lock
-if [[ ! -f $lock ]]; then
-  echo "FAIL manifests/packages-common.lock is missing; run 'just lock'" >&2
-  failures=$((failures + 1))
-elif ! grep -qx "# manifests/packages-common.lock - regenerate with 'just lock'" "$lock"; then
-  echo "FAIL packages-common.lock does not carry its regeneration header" >&2
-  failures=$((failures + 1))
-else
-  lock_data=$(grep -vE '^(#|$)' "$lock" || true)
-  if [[ -z $lock_data ]]; then
-    echo "FAIL packages-common.lock has no package lines" >&2
-    failures=$((failures + 1))
-  elif grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$lock_data"; then
-    echo "FAIL packages-common.lock has a line without a single <nevra> TAB <from_repo>" >&2
-    failures=$((failures + 1))
-  elif [[ $lock_data != "$(printf '%s\n' "$lock_data" | LC_ALL=C sort)" ]]; then
-    echo "FAIL packages-common.lock is not sorted; regenerate it with 'just lock'" >&2
-    failures=$((failures + 1))
-  else
-    echo "ok   packages-common.lock is present, headed and sorted"
-  fi
-fi
-
-# The NVIDIA variant installs a different manifest, so it records its own
-# third-party set rather than adopting the common lock. The image-nvidia job
-# compares it through --nvidia; this keeps the file present, headed, one pair
-# per line, and sorted like the common lock.
-variant_lock=$repo_root/manifests/packages-nvidia.lock
-if [[ ! -f $variant_lock ]]; then
-  echo "FAIL manifests/packages-nvidia.lock is missing; run 'just lock-nvidia'" >&2
-  failures=$((failures + 1))
-elif ! grep -qx "# manifests/packages-nvidia.lock - regenerate with 'just lock-nvidia'" "$variant_lock"; then
-  echo "FAIL packages-nvidia.lock does not carry its regeneration header" >&2
-  failures=$((failures + 1))
-else
-  variant_lock_data=$(grep -vE '^(#|$)' "$variant_lock" || true)
-  if [[ -z $variant_lock_data ]]; then
-    echo "FAIL packages-nvidia.lock has no package lines" >&2
-    failures=$((failures + 1))
-  elif grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$variant_lock_data"; then
-    echo "FAIL packages-nvidia.lock has a line without a single <nevra> TAB <from_repo>" >&2
-    failures=$((failures + 1))
-  elif [[ $variant_lock_data != "$(printf '%s\n' "$variant_lock_data" | LC_ALL=C sort)" ]]; then
-    echo "FAIL packages-nvidia.lock is not sorted; regenerate it with 'just lock-nvidia'" >&2
-    failures=$((failures + 1))
-  else
-    echo "ok   packages-nvidia.lock is present, headed and sorted"
-  fi
-fi
-
-# A failed regeneration must not truncate the tracked lock, and a failed
-# measurement must not be reported as drift.
-lock_recipe=$(grep -A1 '^lock:$' "$repo_root/justfile" | tail -n 1 || true)
-if [[ -z $lock_recipe ]] ||
-   [[ $lock_recipe != *'tmp=manifests/packages-common.lock.tmp'* ]] ||
-   [[ $lock_recipe != *'mv "$tmp" manifests/packages-common.lock'* ]] ||
-   [[ $lock_recipe != *"trap 'rm -f \"\$tmp\"' EXIT"* ]] ||
-   [[ $lock_recipe == *'$$tmp'* ]]; then
-  echo "FAIL justfile lock recipe does not write a temp file, trap it, and move it on success" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'the lock measurement failed' "$repo_root/tests/verify-image.sh" ||
-   ! grep -qF 'the package lock has no third-party lines' "$repo_root/tests/verify-image.sh"; then
-  echo "FAIL tests/verify-image.sh does not separate a failed measurement from drift" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'lock-filter.awk' "$repo_root/build/package-lock.sh" ||
-   ! grep -qF 'lock-filter.awk' "$repo_root/build/compare-lock.sh" ||
-   ! grep -qF '\^[0-9]+\.git[0-9a-f]+' "$repo_root/build/lock-filter.awk"; then
-  echo "FAIL the lock generator and comparator do not share the unpinnable-NEVRA filter" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'rpmfusion-[a-z]*\)-updates$' "$repo_root/build/package-lock.sh"; then
-  echo "FAIL the lock generator does not record an RPM Fusion updates package under its project" >&2
-  failures=$((failures + 1))
-else
-  echo "ok   the lock is written atomically, drift is separated from a failed measurement, and the shared filter drops unpinnable snapshots"
-fi
-
-# The comparison is one helper so tests/test-lock-drift.sh can run it with no
-# image. Read the drift arm itself: it must print the comparison detail and must
-# not exit, so a later edit cannot turn drift back into a failed job, whatever
-# the message says (#171).
-drift_arm=$(awk '/^  if \(\(compare_status == 1\)\); then$/ {inside=1} inside {print} inside && /^  elif / {exit}' "$repo_root/tests/verify-image.sh")
-if ! grep -qF 'build/compare-lock.sh' "$repo_root/tests/verify-image.sh" ||
-   [[ $drift_arm != *'$compare_detail'* ]] ||
-   [[ $drift_arm == *'exit'* ]] ||
-   ! grep -qF 'FAIL the lock measurement failed; the generator or the image is broken' "$repo_root/tests/verify-image.sh"; then
-  echo "FAIL tests/verify-image.sh lost the lock comparison, the drift arm no longer reports its detail without exiting, or the failed-measurement branch is gone" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'warning: the third-party lock records an older build' "$repo_root/build/compare-lock.sh" ||
-   ! grep -qF 'pair_key' "$repo_root/build/compare-lock.sh"; then
-  echo "FAIL build/compare-lock.sh lost the warn-only rebuild path or the package pair key" >&2
-  failures=$((failures + 1))
-else
-  echo "ok   the lock comparison runs through build/compare-lock.sh, reports a set change without failing, and warns on a rebuild"
-fi
-
 # Secure Boot needs no per-machine enrollment only while the base keeps Fedora's
 # signed kernel, and the image job is the only place that can see it (#65). Pin
 # the call and the issuer: the old base shipped a signed kernel too, so the
@@ -637,7 +493,7 @@ fi
 tooling_doc=$repo_root/docs/developer-tooling.md
 tooling_research=$repo_root/docs/research/2026-11-14-package-delivery-layers.md
 tooling_inventory=$repo_root/docs/research/2026-11-14-brewfile-inventory-measurement.md
-expected_delivery=$'Image\nImage, recorded in the lock\nA pinned `podman` container\nFlathub\nHomebrew, from the dotfiles `Brewfile`\nGrandfathered: the dotfiles `Brewfile`, until the dotfiles move it\nThat project\'s devcontainer or a Distrobox'
+expected_delivery=$'Image\nImage\nA `podman` container\nFlathub\nHomebrew, from the dotfiles `Brewfile`\nGrandfathered: the dotfiles `Brewfile`, until the dotfiles move it\nThat project\'s devcontainer or a Distrobox'
 actual_delivery=$(awk -F'|' '
   /^## How a new tool is placed$/ { inside = 1; next }
   inside && /^## / { inside = 0 }
@@ -706,8 +562,7 @@ elif ! grep -qx 'install_manifest /ctx/manifests/packages-desktop.txt' "$desktop
   echo "FAIL the desktop build step does not install the desktop manifest" >&2
   failures=$((failures + 1))
 else
-  # Reachable shared files only. manifests/packages-common.lock records the
-  # origin of what landed and the changelog records history, so both keep the
+  # Reachable shared files only. The changelog records history, so it keeps the
   # old names.
   while IFS= read -r shared; do
     if grep -qE "(^|[^[:alnum:]_-])(${desktop_names})([^[:alnum:]_-]|$)" "$shared"; then
@@ -1180,7 +1035,7 @@ elif ! grep -qF 'git ls-tree -r --name-only HEAD modules/desktop' <<<"$headless_
 elif ! grep -qF 'tests/verify-headless.sh localhost/ultus-atomic:headless' <<<"$headless_block"; then
   echo "FAIL the headless job builds without asserting the image carries no desktop" >&2
   failures=$((failures + 1))
-elif ! grep -qF 'tests/verify-image.sh" --headless --no-package-lock' "$repo_root/tests/verify-headless.sh"; then
+elif ! grep -qF 'tests/verify-image.sh" --headless' "$repo_root/tests/verify-headless.sh"; then
   echo "FAIL the headless verifier does not run the shared image assertions" >&2
   failures=$((failures + 1))
 elif ! grep -qF 'path_list=$3' "$repo_root/tests/verify-headless.sh"; then
@@ -1197,35 +1052,31 @@ elif ! git -C "$repo_root" ls-files -s -- tests/verify-headless.sh | grep -q '^1
 else
   echo "ok   ci.yml builds headless without the desktop module and asserts the image"
 fi
-# Assert the NVIDIA CI job and its gating and flags. The variant compares its
-# own third-party lock now, so the job must name --nvidia once and must not
-# return to --no-package-lock: that flag is the skip this gate replaced.
+# Assert the NVIDIA CI job and its gating. The variant floats its packages and
+# image like every other role, so the job verifies it without a role flag.
 image_block=$(job_block image-nvidia)
 nvidia_fail=0
 grep -qF 'podman build --layers -f Containerfile.nvidia -t localhost/ultus-atomic:nvidia' "$workflow" || nvidia_fail=1
-[[ $(grep -cF 'tests/verify-image.sh --nvidia localhost/ultus-atomic:nvidia' <<<"$image_block") -eq 1 ]] || nvidia_fail=1
-grep -qF -- '--no-package-lock' <<<"$image_block" && nvidia_fail=1
+[[ $(grep -cF 'tests/verify-image.sh localhost/ultus-atomic:nvidia' <<<"$image_block") -eq 1 ]] || nvidia_fail=1
 grep -qF "if: needs.changes.outputs.nvidia == 'true'" "$workflow" || nvidia_fail=1
-grep -qF "^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-nvidia\\.lock$|manifests/packages-common\\.txt$|build/|overlay/|tests/verify-image\\.sh$)" "$workflow" || nvidia_fail=1
-# The variant lock must be the default the --nvidia role selects.
-grep -qF '((nvidia)) && lock=$repo_root/manifests/packages-nvidia.lock' "$repo_root/tests/verify-image.sh" || nvidia_fail=1
+grep -qF "^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-common\\.txt$|build/|overlay/|tests/verify-image\\.sh$)" "$workflow" || nvidia_fail=1
 # The variant manifest check reads the manifest on the runner and passes its
 # names to rpm as arguments, so an arch-qualified name resolves and a missing
 # one names itself on stderr.
 grep -qF 'mapfile -t names < <(grep -Ev' "$workflow" || nvidia_fail=1
 grep -qF 'podman run --rm localhost/ultus-atomic:nvidia rpm -q "${names[@]}"' "$workflow" || nvidia_fail=1
 if ((nvidia_fail)); then
-  echo "FAIL ci.yml does not carry the gated image-nvidia job, its exact filter regex, or the --nvidia lock invocation without --no-package-lock" >&2
+  echo "FAIL ci.yml does not carry the gated image-nvidia job, its exact filter regex, or the verify invocation" >&2
   failures=$((failures + 1))
 elif ! grep -qF 'github.event.before' "$workflow" || ! grep -qF 'if [[ -z "\$before" || "\$before" =~ ^0+$ ]]' "$workflow"; then
   echo "FAIL ci.yml lost the push diff guard: github.event.before or the empty-before fallback is missing" >&2
   failures=$((failures + 1))
 else
-  echo "ok   ci.yml carries a path-filtered image-nvidia job that verifies the variant lock and cannot skip it"
+  echo "ok   ci.yml carries a path-filtered image-nvidia job that verifies the variant and cannot skip it"
 fi
 
 # Assert the shared image path filter and gating
-image_regex='^(Containerfile$|\.github/workflows/ci\.yml$|build/|overlay/|modules/|manifests/packages-(common|desktop)\.txt$|manifests/packages-common\.lock$|tests/verify-image\.sh$|tests/verify-kernel-signature\.sh$|tests/vm/|\.trivyignore$)'
+image_regex='^(Containerfile$|\.github/workflows/ci\.yml$|build/|overlay/|modules/|manifests/packages-(common|desktop)\.txt$|tests/verify-image\.sh$|tests/verify-kernel-signature\.sh$|tests/vm/|\.trivyignore$)'
 if ! grep -qF "if: needs.changes.result != 'success' || needs.changes.outputs.image == 'true'" "$workflow" || \
    ! grep -qF "steps.image.outputs.image" "$workflow" || \
    ! grep -qF "$image_regex" "$workflow"; then
