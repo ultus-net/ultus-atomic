@@ -367,7 +367,7 @@ if ((server)); then
   server_units='ultus-data-prepare.service ultus-network.service ultus-tailnet.service
     opencode-env.service hermes-env.service opencode.service hermes.service
     ultus-health.timer ultus-backup.timer ultus-backup-forget.timer
-    ultus-update-window.timer podman-auto-update.timer'
+    ultus-update-window.timer'
   for unit in $server_units; do
     "$runtime" run --rm "$image" systemctl is-enabled "$unit" | grep -qx enabled \
       || { echo "FAIL ${unit} is not enabled in the server image" >&2; exit 1; }

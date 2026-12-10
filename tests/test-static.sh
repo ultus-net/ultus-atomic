@@ -185,29 +185,40 @@ else
 fi
 
 # The workloads float on tags. A digest record would pin what the design moves
-# by pull (#195), so the gate fails on a digest in a workload unit or the
-# workload Containerfile.
+# by pull (#195), so the workload references must be tag-based end to end: the
+# two units, the workload Containerfile, the server boot smoke, the workload
+# workflow, and the workload healthcheck.
 #
 # The workload Containerfile is not under the repo root, so the Containerfile*
 # single-base rule above never sees it: it uses a different base and is checked
 # separately here.
 workload_containerfile=$repo_root/containers/opencode/Containerfile
-workload_units=(
+workload_workflow=$repo_root/.github/workflows/workload-image.yml
+workload_healthcheck=$repo_root/containers/opencode/healthcheck.sh
+workload_files=(
   "$opencode_unit"
   "$hermes_unit"
+  "$workload_containerfile"
+  "$server_boot_test"
+  "$workload_workflow"
+  "$workload_healthcheck"
 )
-digest_refs=$(grep -hE '@sha256:[0-9a-f]{64}' "${workload_units[@]}" "$workload_containerfile" || true)
+digest_refs=$(grep -hE '@sha256:[0-9a-f]{64}' "${workload_files[@]}" || true)
+workload_tag=$(grep -hoE '^Environment=OPENCODE_IMAGE=[^ ]+:latest$' "$opencode_unit" | sed 's/^Environment=OPENCODE_IMAGE=//')
 if [[ -e $repo_root/containers/opencode/digest || -e $repo_root/containers/hermes/digest ]]; then
   echo "FAIL a workload digest record survives; the workloads float (#195)" >&2
   failures=$((failures + 1))
 elif [[ -n $digest_refs ]]; then
-  echo "FAIL a workload unit or Containerfile still pins a digest: ${digest_refs}" >&2
+  echo "FAIL a workload reference still pins a digest: ${digest_refs}" >&2
   failures=$((failures + 1))
-elif ! grep -qE '^Environment=OPENCODE_IMAGE=[^ ]+:latest$' "$opencode_unit"; then
+elif [[ -z $workload_tag ]]; then
   echo "FAIL opencode.service does not float its image on a :latest tag" >&2
   failures=$((failures + 1))
 elif ! grep -qE '^Environment=HERMES_IMAGE=[^ ]+:latest$' "$hermes_unit"; then
   echo "FAIL hermes.service does not float its image on a :latest tag" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF "devbox_image=${workload_tag}" "$server_boot_test"; then
+  echo "FAIL the server boot smoke does not run the same floating image as opencode.service" >&2
   failures=$((failures + 1))
 elif ! grep -qF -- '--label io.containers.autoupdate=registry' "$opencode_unit"; then
   echo "FAIL opencode.service does not opt its container into podman auto-update" >&2
@@ -222,29 +233,11 @@ elif grep -qE '^ARG BASE=' "$workload_containerfile"; then
   echo "FAIL containers/opencode/Containerfile hides the base behind an ARG, which no reader can resolve" >&2
   failures=$((failures + 1))
 else
-  echo "ok   both workload units and the workload Containerfile float on tags and opt into podman auto-update"
-fi
-
-# The auto-update timer replaces the deleted workload-update service. It ships
-# with a --rollback drop-in and the server build enables it, so a pulled image
-# that fails to start falls back instead of leaving the workload down (#195).
-auto_update_dropin=$repo_root/modules/server/usr/lib/systemd/system/podman-auto-update.service.d/rollback.conf
-if [[ ! -f $auto_update_dropin ]]; then
-  echo "FAIL the podman auto-update rollback drop-in is missing" >&2
-  failures=$((failures + 1))
-elif ! grep -qx 'ExecStart=/usr/bin/podman auto-update --rollback' "$auto_update_dropin"; then
-  echo "FAIL the auto-update drop-in does not run podman auto-update --rollback" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'podman-auto-update.timer' "$repo_root/modules/server/usr/libexec/ultus-atomic/build.d/50-server.sh"; then
-  echo "FAIL the server build does not enable podman-auto-update.timer" >&2
-  failures=$((failures + 1))
-else
-  echo "ok   the workload auto-update timer ships with a rollback drop-in"
+  echo "ok   every workload reference floats on tags, matches the unit, and opts into podman auto-update"
 fi
 
 # The workload image builds in its own workflow, and that workflow must not
 # publish: nothing publishes before the #154 gate passes (#185).
-workload_workflow=$repo_root/.github/workflows/workload-image.yml
 if [[ ! -f $workload_workflow ]]; then
   echo "FAIL .github/workflows/workload-image.yml is missing" >&2
   failures=$((failures + 1))

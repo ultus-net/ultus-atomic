@@ -11,7 +11,8 @@ Type=simple
 User=agents
 Environment=HOME=/var/lib/agents
 Environment=XDG_RUNTIME_DIR=/run/user/1000
-# The image floats on a tag, and `podman-auto-update.timer` moves it.
+# The image floats on a tag and the label below opts this container into
+# `podman auto-update`. The timer that drives it lands with the service stack.
 Environment=HERMES_IMAGE=docker.io/nousresearch/hermes-agent:latest
 Environment=HERMES_DASHBOARD=1
 Environment=API_SERVER_ENABLED=true

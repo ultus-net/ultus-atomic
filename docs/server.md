@@ -98,7 +98,13 @@ Each image reference is a build-time default in its unit, and the unit reads `/v
 
 ### Updating a workload
 
-A workload moves without an OS rebuild. `podman-auto-update.timer` ships enabled and runs `podman auto-update --rollback`, which pulls each container labelled `io.containers.autoupdate=registry` and restarts it when the tag resolves to a new digest. A pull that starts but does not answer falls back to the previous image instead of leaving the workload down. The drop-in `podman-auto-update.service.d/rollback.conf` pins the flag.
+The units carry `--label io.containers.autoupdate=registry`, which opts each container into `podman auto-update`. The timer that drives it, with `--rollback`, ships with the service stack in the next rollout step, and #197 moves the agent workloads onto Quadlets. Until then an update is a pull as the `agents` user followed by a restart:
+
+```bash
+sudo -u agents env HOME=/var/lib/agents XDG_RUNTIME_DIR=/run/user/1000 \
+  podman pull ghcr.io/ultus-net/devbox:latest
+sudo systemctl restart opencode.service
+```
 
 `/var/srv/ultus/workloads.env` is the operator escape hatch. It is read after the derived env file, so an entry there wins over the unit default:
 

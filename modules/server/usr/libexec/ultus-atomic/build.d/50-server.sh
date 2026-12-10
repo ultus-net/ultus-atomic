@@ -54,9 +54,6 @@ units=(
   ultus-backup.timer
   ultus-backup-forget.timer
   ultus-update-window.timer
-  # The workloads float on tags, and this timer is what pulls a new image and
-  # restarts the unit. It ships with the podman package disabled, so enable it.
-  podman-auto-update.timer
 )
 systemctl enable "${units[@]}"
 # bootc's own timer is enabled by its package and is not ours to enable; it is
