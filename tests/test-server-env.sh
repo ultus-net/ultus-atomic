@@ -19,8 +19,12 @@ fixtures=$repo_root/tests/fixtures
 
 # The same floating base the image builds on.
 if [[ -z ${TEST_IMAGE:-} ]]; then
-  TEST_IMAGE=$(grep -oE 'registry\.fedoraproject\.org/fedora-bootc:latest' "$repo_root/Containerfile" | head -1)
-  [[ -n $TEST_IMAGE ]] || { echo "FAIL could not read the base image from Containerfile" >&2; exit 1; }
+  base_count=$(grep -cE '^FROM registry\.fedoraproject\.org/fedora-bootc:latest$' "$repo_root/Containerfile")
+  if ((base_count != 1)); then
+    echo "FAIL expected exactly one floating base line in Containerfile, found ${base_count}" >&2
+    exit 1
+  fi
+  TEST_IMAGE=$(grep -E '^FROM registry\.fedoraproject\.org/fedora-bootc:latest$' "$repo_root/Containerfile" | sed 's/^FROM //')
 fi
 image=$TEST_IMAGE
 

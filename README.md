@@ -33,7 +33,7 @@ The shared trees are `build/` (the build scripts), `overlay/` (files every role 
 
 | Area | State |
 | --- | --- |
-| Base | Fedora `fedora-bootc:latest`, rebuilt weekly and auto-promoted on green |
+| Base | Fedora `fedora-bootc:latest`, floating; the weekly rebuild-and-promote lands with the CI schedule |
 | Desktop image | Builds, boots to the greeter in a VM, and provisions the desktop on first login |
 | Server image | Builds, verifies, and boots with a data disk in its own CI job: rootless workloads, tailnet, backup and update window ([detail](docs/server.md)) |
 | NVIDIA variant | Builds and verifies in an advisory job. The gaming dogfood is still manual |
