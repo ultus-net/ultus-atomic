@@ -48,7 +48,7 @@ mkdir -p "$run_dir"
 
 # Devbox floats on the same tag opencode.service names, so the probe follows the
 # workload image. Keep it equal to opencode.service.
-devbox_image=ghcr.io/ultus-net/devbox:latest
+devbox_image=ghcr.io/ultus-net/devbox:prod
 
 # The log is appended once per stage, so a wait after the guest reboots must
 # look only at lines the reboot wrote. Without the offset the old login prompt

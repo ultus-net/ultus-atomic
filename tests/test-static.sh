@@ -204,7 +204,7 @@ workload_files=(
   "$workload_healthcheck"
 )
 digest_refs=$(grep -hE '@sha256:[0-9a-f]{64}' "${workload_files[@]}" || true)
-workload_tag=$(grep -hoE '^Environment=OPENCODE_IMAGE=[^ ]+:latest$' "$opencode_unit" | sed 's/^Environment=OPENCODE_IMAGE=//')
+workload_tag=$(grep -hoE '^Environment=OPENCODE_IMAGE=[^ ]+:prod$' "$opencode_unit" | sed 's/^Environment=OPENCODE_IMAGE=//')
 if [[ -e $repo_root/containers/opencode/digest || -e $repo_root/containers/hermes/digest ]]; then
   echo "FAIL a workload digest record survives; the workloads float (#195)" >&2
   failures=$((failures + 1))
@@ -212,7 +212,7 @@ elif [[ -n $digest_refs ]]; then
   echo "FAIL a workload reference still pins a digest: ${digest_refs}" >&2
   failures=$((failures + 1))
 elif [[ -z $workload_tag ]]; then
-  echo "FAIL opencode.service does not float its image on a :latest tag" >&2
+  echo "FAIL opencode.service does not float its image on the :prod tag" >&2
   failures=$((failures + 1))
 elif ! grep -qE '^Environment=HERMES_IMAGE=[^ ]+:latest$' "$hermes_unit"; then
   echo "FAIL hermes.service does not float its image on a :latest tag" >&2

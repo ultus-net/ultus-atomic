@@ -87,12 +87,12 @@ A new surface is three things in one commit: the workload publishes on `127.0.0.
 
 | Unit | Sees | Publishes on loopback | Image default |
 | --- | --- | --- | --- |
-| `opencode.service` | `/var/srv/repos`, `/var/srv/opencode/{share,config,state}` | `4096` | `ghcr.io/ultus-net/devbox:latest` |
+| `opencode.service` | `/var/srv/repos`, `/var/srv/opencode/{share,config,state}` | `4096` | `ghcr.io/ultus-net/devbox:prod` |
 | `hermes.service` | `/var/srv/hermes/data` | `8642`, `9119` | `docker.io/nousresearch/hermes-agent:latest` |
 
 Both run as `agents` with `--userns=keep-id`, a read-only root filesystem, `--cap-drop=all`, `no-new-privileges`, and one loopback publish per port. The tailnet is the only route in, so a `0.0.0.0` publish is a second door that no test permits. The same rule covers the base OS: `resolved.conf.d/10-no-lan-discovery.conf` sets `LLMNR=no` and `MulticastDNS=no`, because both answer on every interface and neither appears in a unit scan.
 
-The OpenCode image is defined in `containers/opencode/`, and both units name a `:latest` tag. `tests/test-static.sh` fails on any digest in a workload unit or the workload Containerfile, so the images float with everything else. The image the units run today is the last build of `ghcr.io/ultus-net/devbox`; the image built here takes over when publication is decided (#185).
+The OpenCode image is defined in `containers/opencode/`, and both units name a floating tag: `:prod` for `opencode.service`, which is the tag the registry promotes, and `:latest` for the upstream Hermes image. `tests/test-static.sh` fails on any digest in a workload unit or the workload Containerfile, so the images float with everything else. The image the units run today is the last build of `ghcr.io/ultus-net/devbox`; the image built here takes over when publication is decided (#185).
 
 Each image reference is a build-time default in its unit, and the unit reads `/var/srv/ultus/workloads.env` after the derived env file, so an override there wins. That file is on the data disk, and only root can write it.
 
@@ -102,7 +102,7 @@ The units carry `--label io.containers.autoupdate=registry`, which opts each con
 
 ```bash
 sudo -u agents env HOME=/var/lib/agents XDG_RUNTIME_DIR=/run/user/1000 \
-  podman pull ghcr.io/ultus-net/devbox:latest
+  podman pull ghcr.io/ultus-net/devbox:prod
 sudo systemctl restart opencode.service
 ```
 
