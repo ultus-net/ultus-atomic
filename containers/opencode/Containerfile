@@ -12,10 +12,11 @@
 # Why the toolbox base: it is what `toolbox create` gives a workstation, so the
 # same image serves an interactive shell and the server workload.
 #
-# The base is a literal digest rather than an ARG, matching the OS
-# Containerfiles. `tests/test-static.sh` asserts that form, and
-# `containers/opencode/digest` records the digest of the image the units run.
-FROM registry.fedoraproject.org/fedora-toolbox@sha256:f510347985a36bcf2b44deefd047b20a35373abc0edfa20eb5dc9175b6eca9b7
+# The base floats on the latest tag, matching the OS Containerfiles.
+# `tests/test-static.sh` asserts the repository and tag. DL3007 asks for a
+# release pin; that is the pin this design rejects (#195).
+# hadolint ignore=DL3007
+FROM registry.fedoraproject.org/fedora-toolbox:latest
 
 # Fedora's /bin/sh is bash, but the directive is what makes a failing left side
 # of a pipe fail the RUN instead of being masked by the right side.

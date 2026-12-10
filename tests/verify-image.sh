@@ -1,30 +1,19 @@
 #!/usr/bin/env bash
-# Run the built image's own lint and unit verification, then compare the
-# installed third-party packages against the lock for its role.
+# Run the built image's own lint and unit verification.
 #
-#   tests/verify-image.sh [--no-package-lock] [--headless] [--server] [--nvidia] [--package-lock <lock>] [image]
+#   tests/verify-image.sh [--headless] [--server] [image]
 
 set -euo pipefail
 
-usage="Usage: ${BASH_SOURCE[0]} [--no-package-lock] [--headless] [--server] [--nvidia] [--package-lock <lock>] [image]"
+usage="Usage: ${BASH_SOURCE[0]} [--headless] [--server] [image]"
 
 # Parse optional leading flags
-no_lock=0
 headless=0
 server=0
-nvidia=0
-lock_path=
 while [[ ${1:-} == --* ]]; do
   case "$1" in
-    --no-package-lock) no_lock=1; shift ;;
     --headless) headless=1; shift ;;
     --server) server=1; shift ;;
-    --nvidia) nvidia=1; shift ;;
-    # An explicit lock path wins over both role defaults, so a role can be
-    # verified against a lock outside manifests/ without editing the script.
-    --package-lock)
-      [[ -n ${2:-} ]] || { echo "$usage" >&2; exit 2; }
-      lock_path=$2; shift 2 ;;
     --*) echo "$usage" >&2; exit 2 ;;
   esac
 done
@@ -378,7 +367,7 @@ if ((server)); then
   server_units='ultus-data-prepare.service ultus-network.service ultus-tailnet.service
     opencode-env.service hermes-env.service opencode.service hermes.service
     ultus-health.timer ultus-backup.timer ultus-backup-forget.timer
-    ultus-update-window.timer'
+    ultus-update-window.timer podman-auto-update.timer'
   for unit in $server_units; do
     "$runtime" run --rm "$image" systemctl is-enabled "$unit" | grep -qx enabled \
       || { echo "FAIL ${unit} is not enabled in the server image" >&2; exit 1; }
@@ -415,53 +404,4 @@ if ((server)); then
     exit 1
   fi
   echo "ok   the server answers no LLMNR or mDNS on the LAN"
-fi
-# The lock records every package whose origin repository is not a Fedora
-# repository. The comparison reports provenance rather than gating it: the build
-# installs from live repositories, so a Fedora updates bump or a third-party
-# move must not hold a pull request, and exact NEVRA equality belongs on the
-# publish path (#153, #171). Unpinnable git snapshots stay out of the lock; the
-# generator names each one on stderr and the VM boot test covers a broken one.
-if (( no_lock == 1 )); then
-  echo "ok   package lock comparison skipped (--no-package-lock)"
-else
-  # The lock is role-dependent: the shared image records the desktop's
-  # third-party set, the server image the server's, and the NVIDIA variant its
-  # own. An explicit --package-lock path wins over every role default.
-  lock=$repo_root/manifests/packages-common.lock
-  ((server)) && lock=$repo_root/manifests/packages-server.lock
-  ((nvidia)) && lock=$repo_root/manifests/packages-nvidia.lock
-  [[ -n $lock_path ]] && lock=$lock_path
-  expected=$(grep -vE '^(#|$)' "$lock" || true)
-  if [[ -z $expected ]]; then
-    echo "FAIL the package lock has no third-party lines to compare" >&2
-    exit 1
-  fi
-  # A nonzero status here means the generator or the image is broken, not that the
-  # lock drifted, so keep the two diagnoses apart. The comparison lives in
-  # build/compare-lock.sh so tests/test-lock-drift.sh can exercise it with no
-  # image: its status 2 is the failed measurement, its status 1 is a package that
-  # appeared, disappeared or changed origin repository.
-  if ! raw=$(CONTAINER_RUNTIME=$runtime "$repo_root/build/package-lock.sh" "$image"); then
-    echo "FAIL the lock measurement failed; the generator or the image is broken" >&2
-    exit 1
-  fi
-  compare_status=0
-  compare_detail=$("$repo_root/build/compare-lock.sh" "$lock" <(printf '%s\n' "$raw") 2>&1) || compare_status=$?
-  if ((compare_status == 1)); then
-    # The lock records provenance; it does not pin what a build installs. Blocking
-    # here held every open pull request when a third-party package moved, so the
-    # difference is reported; exact equality belongs on the publish path (#153).
-    printf '%s\n' "$compare_detail"
-    echo "WARN the third-party lock set changed; #153 tracks the exact equality check on the publish path"
-  elif ((compare_status != 0)); then
-    echo "FAIL the lock measurement failed; the generator or the image is broken" >&2
-    exit 1
-  elif [[ -n $compare_detail ]]; then
-    # A rebuild is a warning, and the operator should see it in the job log.
-    printf '%s\n' "$compare_detail"
-    echo "ok   the third-party lock set matches; the recorded builds are older than the image"
-  else
-    echo "ok   the third-party lock set and its recorded builds match the image"
-  fi
 fi

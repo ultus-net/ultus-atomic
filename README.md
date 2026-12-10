@@ -37,7 +37,7 @@ The shared trees are `build/` (the build scripts), `overlay/` (files every role 
 | Desktop image | Builds, boots to the greeter in a VM, and provisions the desktop on first login |
 | Server image | Builds, verifies, and boots with a data disk in its own CI job: rootless workloads, tailnet, backup and update window ([detail](docs/server.md)) |
 | NVIDIA variant | Builds and verifies in an advisory job. The gaming dogfood is still manual |
-| Agents | OpenCode and Hermes run as rootless containers. Each image reference is a digest-pinned default the operator can override from the data disk |
+| Agents | OpenCode and Hermes run as rootless containers. Each image reference floats on a `:latest` tag and opts into `podman-auto-update`; the operator can still pin one from the data disk |
 | Tailnet | Every image carries `tailscale`, and the server ships the join plus the three `serve` mounts. `tailscaled` is not yet enabled at boot, so a host runs `systemctl enable --now tailscaled` once until [#151](https://github.com/ultus-net/ultus-atomic/issues/151) lands |
 | Publishing | CI signs every published digest with cosign keyless OIDC and attests the SBOM. `:latest` moves only on a manual promotion |
 | Dotfiles | The [dotfiles repository](https://github.com/ultus-net/dotfiles) stays authoritative for shell and user configuration |
