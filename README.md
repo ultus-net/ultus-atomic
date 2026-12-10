@@ -18,7 +18,7 @@ Both are atomic OS images. `bootc upgrade` moves a host forward, `bootc rollback
 | Accounts in the image | none | `agents`, uid 1000, for the workloads |
 | Image gate | `tests/verify-image.sh` | `tests/verify-image.sh --server` |
 
-`Containerfile.nvidia` builds the desktop image with the NVIDIA akmod set for the host that carries an RTX 3070. Every image pins `fedora-bootc:45` by digest and carries `tailscale` from the shared manifest, so each host runs one image and joins the tailnet as its own node.
+`Containerfile.nvidia` builds the desktop image with the NVIDIA akmod set for the host that carries an RTX 3070. Every image uses `fedora-bootc:latest` and carries `tailscale` from the shared manifest, so each host runs one image and joins the tailnet as its own node.
 
 The shared trees are `build/` (the build scripts), `overlay/` (files every role gets), and `tests/` (the gates and the VM harness). A role adds a module under `modules/` and a manifest, and the build script names the module's own build step.
 
@@ -33,7 +33,7 @@ The shared trees are `build/` (the build scripts), `overlay/` (files every role 
 
 | Area | State |
 | --- | --- |
-| Base | Fedora `fedora-bootc:45`, pinned by digest, with Dependabot watching for a bump |
+| Base | Fedora `fedora-bootc:latest`, rebuilt weekly and auto-promoted on green |
 | Desktop image | Builds, boots to the greeter in a VM, and provisions the desktop on first login |
 | Server image | Builds, verifies, and boots with a data disk in its own CI job: rootless workloads, tailnet, backup and update window ([detail](docs/server.md)) |
 | NVIDIA variant | Builds and verifies in an advisory job. The gaming dogfood is still manual |

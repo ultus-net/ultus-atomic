@@ -1,6 +1,6 @@
 # Headless server variant. It carries the shared baseline plus
 # manifests/packages-server.txt, and modules/server/ owns the data-disk mount
-# at /var/srv. The base pin, the build and the trailing lint stay identical to
+# at /var/srv. The base tag, the build and the trailing lint stay identical to
 # the desktop file.
 
 # Allow build scripts to be referenced without being copied into the final image.
@@ -10,11 +10,9 @@ COPY manifests /manifests
 COPY overlay /overlay
 COPY modules/server /modules/server
 
-# The base is pinned to a digest, and the tag stays for readers. The pin is a
-# literal rather than an ARG: Dependabot reads a file whose name matches
-# containerfile|dockerfile, and never expands an ARG into FROM.
-# tests/test-static.sh asserts the tag+digest form.
-FROM registry.fedoraproject.org/fedora-bootc:45@sha256:9c71e5850c7cc5f2c249c48809294b96dff2a4dfa7cd99557f6e384ed5d98e40
+# The base floats on the latest tag. tests/test-static.sh asserts the repository
+# and tag.
+FROM registry.fedoraproject.org/fedora-bootc:latest
 
 # The extra manifest is installed after the shared set by build/common.sh, so
 # this file names the variant set instead of repeating the installer.

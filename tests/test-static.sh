@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/test-static.sh — cheap sanity checks for the image definition.
-# The base pin, the package manifest and the package lock are gates here; the
+# The base tag, the package manifest and the package lock are gates here; the
 # image build and tests/verify-image.sh prove the resolved package set.
 
 set -euo pipefail
@@ -11,54 +11,46 @@ failures=0
 if [[ ! -f $repo_root/Containerfile ]]; then
   echo "FAIL Containerfile is missing" >&2
   failures=$((failures + 1))
-elif grep -q 'ARG BASE_IMAGE' "$repo_root/Containerfile"; then
-  echo "FAIL Containerfile still declares BASE_IMAGE; Dependabot cannot expand an ARG into FROM" >&2
-  failures=$((failures + 1))
-elif base=$(grep -E '^FROM registry\.fedoraproject\.org/fedora-bootc:[0-9]+@sha256:[0-9a-f]{64}$' "$repo_root/Containerfile"); then
-  # The primary Containerfile must pin the fedora-bootc base by tag+digest.
-  base_total=$(grep -cE '^FROM ' "$repo_root/Containerfile" || true)
-  base_scratch=$(grep -cE '^FROM scratch( AS [A-Za-z0-9_.-]+)?$' "$repo_root/Containerfile" || true)
-  base_pinned=$(grep -cE '^FROM [^ ]+:[^ ]+@sha256:[0-9a-f]{64}$' "$repo_root/Containerfile" || true)
-  if ((base_total != base_scratch + base_pinned)); then
-    echo "FAIL Containerfile has ${base_total} FROM lines but ${base_scratch} scratch and ${base_pinned} tag+digest pins" >&2
-    failures=$((failures + 1))
-  else
-    echo "ok   Containerfile pins the base by tag and digest (${base#FROM })"
-    # Also require any sibling Containerfile* to follow the same rule.
-    for cf in "$repo_root"/Containerfile*; do
-      if [[ ! -f $cf || $cf == "$repo_root/Containerfile" ]]; then
-        continue
-      fi
-      if grep -q 'ARG BASE_IMAGE' "$cf"; then
-        echo "FAIL ${cf##*/} still declares BASE_IMAGE; Dependabot cannot expand an ARG into FROM" >&2
-        failures=$((failures + 1))
-        continue
-      fi
-      base_total=$(grep -cE '^FROM ' "$cf" || true)
-      base_scratch=$(grep -cE '^FROM scratch( AS [A-Za-z0-9_.-]+)?$' "$cf" || true)
-      base_pinned=$(grep -cE '^FROM [^ ]+:[^ ]+@sha256:[0-9a-f]{64}$' "$cf" || true)
-      if ((base_total != base_scratch + base_pinned)); then
-        echo "FAIL ${cf##*/} has ${base_total} FROM lines but ${base_scratch} scratch and ${base_pinned} tag+digest pins" >&2
-        failures=$((failures + 1))
-      else
-        echo "ok   ${cf##*/} pins its base by tag and digest"
-      fi
-    done
-  fi
 else
-  echo "FAIL Containerfile does not pin the base as FROM registry.fedoraproject.org/fedora-bootc:<tag>@sha256:<digest>; quay.io/fedora deletes the previous daily digest" >&2
-  failures=$((failures + 1))
+  # The base floats on one approved repository and tag. A pinned digest would
+  # block the weekly rebuild-and-promote path (#195).
+  base_re='^FROM registry\.fedoraproject\.org/fedora-bootc:latest$'
+  for cf in "$repo_root"/Containerfile*; do
+    [[ -f $cf ]] || continue
+    name=${cf##*/}
+    if grep -q 'ARG BASE_IMAGE' "$cf"; then
+      echo "FAIL ${name} still declares BASE_IMAGE; the base must be a literal FROM" >&2
+      failures=$((failures + 1))
+      continue
+    fi
+    total=$(grep -cE '^FROM ' "$cf" || true)
+    scratch=$(grep -cE '^FROM scratch( AS [A-Za-z0-9_.-]+)?$' "$cf" || true)
+    approved=$(grep -cE "$base_re" "$cf" || true)
+    if ((total != scratch + approved)); then
+      echo "FAIL ${name} has ${total} FROM lines but ${scratch} scratch and ${approved} approved base lines; every base must be registry.fedoraproject.org/fedora-bootc:latest" >&2
+      failures=$((failures + 1))
+    else
+      echo "ok   ${name} uses only scratch stages and the approved base tag"
+    fi
+  done
 fi
 
-# The repin workflow rewrites Containerfile and Containerfile.nvidia. A third
-# Containerfile left behind silently keeps an old base, which is the drift the
-# single-base rule exists to prevent.
-mapfile -t base_digests < <(grep -hoE '^FROM registry\.fedoraproject\.org/fedora-bootc:45@sha256:[0-9a-f]{64}$' "$repo_root"/Containerfile* | sort -u)
-if ((${#base_digests[@]} != 1)); then
-  echo "FAIL the Containerfiles do not share one base pin" >&2
+# Every Containerfile carries the same base tag.
+mapfile -t base_tags < <(grep -hoE '^FROM registry\.fedoraproject\.org/fedora-bootc:latest$' "$repo_root"/Containerfile* | sort -u)
+if ((${#base_tags[@]} != 1)); then
+  echo "FAIL the Containerfiles do not share one base tag" >&2
   failures=$((failures + 1))
 else
-  echo "ok   every Containerfile carries the same base pin"
+  echo "ok   every Containerfile carries the same base tag"
+fi
+
+# The floating model forbids a digest in the image definition.
+digest_hits=$(grep -lE '@sha256:[0-9a-f]{64}' "$repo_root"/Containerfile* 2>/dev/null || true)
+if [[ -n $digest_hits ]]; then
+  echo "FAIL a digest pin reappeared in a Containerfile:"$'\n'"$digest_hits" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   no Containerfile carries an image digest"
 fi
 
 manifest=$repo_root/manifests/packages-common.txt
@@ -1064,50 +1056,6 @@ if ! grep -qF 'SERVER_DATA_LABEL=ultus-data-wrong' "$ci_workflow" ||
   failures=$((failures + 1))
 else
   echo "ok   the server boot test reaches an unlabelled data disk and CI builds one"
-fi
-
-# repin-base workflow assertions: file exists, weekly cron, dispatch input, probe and rewrite gating
-repin_workflow=$repo_root/.github/workflows/repin-base.yml
-if [[ ! -f $repin_workflow ]]; then
-  echo "FAIL repin-base workflow is missing" >&2
-  failures=$((failures + 1))
-elif ! grep -qE '17 5 \* \* 1' "$repin_workflow"; then
-  echo "FAIL repin-base workflow does not schedule weekly at '17 5 * * 1'" >&2
-  failures=$((failures + 1))
-elif ! grep -qF "workflow_dispatch:" "$repin_workflow" || ! grep -qF "apply:" "$repin_workflow" || ! grep -qF "default: false" "$repin_workflow"; then
-  echo "FAIL repin-base workflow lacks workflow_dispatch input 'apply' defaulting to false" >&2
-  failures=$((failures + 1))
-elif ! grep -qF "skopeo inspect --format '{{.Digest}}'" "$repin_workflow"; then
-  echo "FAIL repin-base workflow does not resolve the tag digest with skopeo inspect --format '{{.Digest}}'" >&2
-  failures=$((failures + 1))
-elif grep -qE 'skopeo.*@sha256:' "$repin_workflow"; then
-  echo "FAIL repin-base workflow probes a digest reference; compare the tag's resolved digest instead (run 46359520573)" >&2
-  failures=$((failures + 1))
-elif ! grep -qF 'gh pr create --head "$branch"' "$repin_workflow"; then
-  echo "FAIL repin-base workflow opens its PR without --head, so gh aborts on a branch with no upstream (run 46359520573)" >&2
-  failures=$((failures + 1))
-elif ! grep -qF "github.event_name == 'schedule'" "$repin_workflow" || ! grep -qF "github.event.inputs.apply" "$repin_workflow"; then
-  echo "FAIL repin-base workflow does not gate rewrites on schedule or inputs.apply == 'true'" >&2
-  failures=$((failures + 1))
-elif ! awk '
-      # A commit needs an author and a committer. The step env sets only the
-      # author unless both GIT_COMMITTER_* names are there too, and without
-      # them the job dies with "empty ident name" before the pin PR opens
-      # (run 43809847458).
-      /GIT_COMMITTER_NAME:/ { name = 1 }
-      /GIT_COMMITTER_EMAIL:/ { email = 1 }
-      END { exit !(name && email) }
-    ' "$repin_workflow"; then
-  echo "FAIL repin-base workflow sets no committer identity, so the repin PR never opens" >&2
-  failures=$((failures + 1))
-elif ! grep -qF "fetch-depth: 0" "$repin_workflow"; then
-  echo "FAIL repin-base workflow checks out shallow, so its new-branch push is rejected" >&2
-  failures=$((failures + 1))
-elif grep -qE 'refs/heads/main' "$repin_workflow" || grep -qF -- "--force" "$repin_workflow"; then
-  echo "FAIL repin-base workflow pushes to main or force-pushes" >&2
-  failures=$((failures + 1))
-else
-  echo "ok   repin-base workflow file present and carries the expected probes and gates"
 fi
 
 # The serial console is a test-only karg (#39): in the overlay it puts a serial

@@ -19,12 +19,11 @@ COPY manifests /manifests
 COPY overlay /overlay
 COPY modules/desktop /modules/desktop
 
-# The base is pinned to a digest, and the tag stays for readers. The pin is a
-# literal rather than an ARG: Dependabot reads a file whose name matches
-# containerfile|dockerfile, and never expands an ARG into FROM.
-# tests/test-static.sh asserts the tag+digest form and the registry: quay deletes
-# the previous daily digest, Fedora's registry keeps it.
-FROM registry.fedoraproject.org/fedora-bootc:45@sha256:9c71e5850c7cc5f2c249c48809294b96dff2a4dfa7cd99557f6e384ed5d98e40
+# The base floats on the latest tag. A weekly scheduled build rebuilds from the
+# newest Fedora base and promotes on green (#195). The registry is fixed in name
+# only: quay drops the previous daily digest, Fedora's registry keeps it.
+# tests/test-static.sh asserts the repository and tag.
+FROM registry.fedoraproject.org/fedora-bootc:latest
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \

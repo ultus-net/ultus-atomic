@@ -8,7 +8,7 @@ updates:
       prefix: chore
     labels:
       - dependencies
-  # No docker ecosystem. Dependabot cannot read registry.fedoraproject.org and
-  # fails every run with private_source_authentication_failure (run
-  # 44125441096), so the base pin has one refresh path: repin-base.yml, which
-  # probes the digest on a schedule and opens a reviewed PR (#102).
+  # No docker ecosystem. The base floats on :latest and rebuilds weekly (#195),
+  # so there is nothing for Dependabot to bump. It also cannot read
+  # registry.fedoraproject.org, and fails every run with
+  # private_source_authentication_failure (run 44125441096).
