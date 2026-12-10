@@ -45,13 +45,13 @@ The tree pins the base by digest, records a digest per agent workload, keeps thr
 
 ## Constraints
 
-- The base stays on `registry.fedoraproject.org`, not quay. Quay deletes the previous daily digest (`Containerfile:25-26`), so a floating tag there breaks a same-day rebuild.
+- The base stays on `registry.fedoraproject.org`, not quay. The repo records (`Containerfile:25-26`) that quay drops the previous daily digest, so a floating tag there would break a same-day rebuild. This is a repo assumption carried from that comment, not a fact re-verified here.
 - A Quadlet-generated service cannot be `systemctl enable`d. The generator applies `[Install]` at boot (Podman `podman-systemd.unit.5`).
 - `AutoUpdate=registry` requires a fully qualified image reference.
 - `Type=oneshot` belongs under `[Service]`. A timer-driven oneshot must not set `RemainAfterExit=yes`, or the timer cannot start it again.
-- Root-only credentials are not passed with `EnvironmentFile=`. systemd exposes a unit's environment through `systemctl show` (`docs/server.md:163`).
+- Root-only credentials are not passed with `EnvironmentFile=`. systemd exposes a unit's environment through `systemctl show` (`docs/server.md:163`). A helper reads the file, checks its mode, and hands the service only the keys it needs, as `ultus-backup` and `opencode-service-config` already do.
 - The service stack shares the server image but not the `agents` user or its store.
-- One image per host. The EliteDesk's Containerfile copies both modules.
+- One image per host, built by `Containerfile.server`. It copies `modules/server` and `modules/services`; the desktop `Containerfile` is unchanged and copies neither.
 
 ## Decisions the operator made
 
@@ -127,7 +127,13 @@ COPY modules/services /modules/services
 
 The build hook runs both `build.d` scripts in name order.
 
-`tests/test-static.sh` changes from a tag+digest assertion to a repository+tag assertion. It fails on any `@sha256` in a Containerfile or a unit, and on a base that is not `registry.fedoraproject.org/fedora-bootc:latest`. The shared-base equality check becomes a shared-tag check.
+`tests/test-static.sh` changes from a tag+digest assertion to a repository+tag assertion. Three edits cover it:
+
+- The primary-Containerfile check (`tests/test-static.sh:17-27`) matches `^FROM registry\.fedoraproject\.org/fedora-bootc:latest$` instead of the tag+digest form.
+- The sibling-Containerfile loop (`tests/test-static.sh:28-47`) applies the same tag form to every `Containerfile*`.
+- The shared-base check (`tests/test-static.sh:56-62`) compares the shared base *tag*, not a shared digest.
+
+The gate still fails on any `@sha256` in a Containerfile or a unit, and on a base that is not `registry.fedoraproject.org/fedora-bootc:latest`. The server-manifest checks (`tests/test-static.sh:85-99`: no desktop package shared, `tailscale` in common, `restic` in the server set) are unchanged.
 
 These files are deleted:
 
@@ -190,7 +196,7 @@ modules/services/
 
 The module ships no package. Forgejo's database and web server, and gitout's runtime, live in their images.
 
-`60-services.sh` enables `gitout.timer` and `ultus-ingress.service`, asserts both, and asserts the two `.container` files exist. It also asserts `podman-auto-update.timer` is enabled.
+`60-services.sh`, the module's build hook, enables `gitout.timer` and `ultus-ingress.service`, asserts both, and asserts the two `.container` files exist. It also enables and asserts `podman-auto-update.timer`. These are additions the rollout makes, not checks that exist in the tree today.
 
 ### Ingress split
 
