@@ -775,7 +775,8 @@ legacy_token=dux-atomic
 # that still names the old identity is the failure a rename leaves behind, and
 # git grep does not read a symlink's target, so check it here. The image test
 # proves each target resolves after installation, including package-owned units
-# the module does not ship.
+# the module does not ship. A mask under etc/ is not a binding: it names
+# /dev/null on purpose, so only the module's usr/ unit tree is walked here.
 binding_failures=0
 while IFS= read -r link; do
   target=$(readlink "$link")
@@ -789,7 +790,7 @@ while IFS= read -r link; do
     echo "FAIL ${link#"$repo_root"/} still points at '${target}', which names the old identity" >&2
     binding_failures=1
   fi
-done < <(find "$desktop_overlay" -type l)
+done < <(find "$desktop_overlay/usr/lib/systemd" -type l)
 if ((binding_failures == 0)); then
   echo "ok   every desktop binding names an absolute unit path inside the module's overlay"
 else
@@ -1147,6 +1148,212 @@ elif ! grep -qxF "$firewalld_expect" "$repo_root/tests/verify-image.sh"; then
   failures=$((failures + 1))
 else
   echo "ok   the overlay ships a closed firewalld baseline and the verifier reads it back"
+fi
+
+# Name resolution is Quad9 over TLS with DNSSEC, and resolved is the only
+# resolver. The verifier reads the merged config back, so a drop-in that a base
+# bump overrides in priority still reds. Anchor both the readback and the
+# expected server list, because a deleted comparison would only red in the
+# hosted image job.
+resolved_dropin=$repo_root/overlay/etc/systemd/resolved.conf.d/10-encrypted-dns.conf
+resolved_readback='resolved_config=$("$runtime" run --rm "$image" systemd-analyze cat-config systemd/resolved.conf) \'
+quad9_dns='9.9.9.9#dns.quad9.net 149.112.112.112#dns.quad9.net 2620:fe::fe#dns.quad9.net 2620:fe::9#dns.quad9.net'
+quad9_expect="quad9_dns='${quad9_dns}'"
+if [[ ! -f $resolved_dropin ]]; then
+  echo "FAIL overlay/etc/systemd/resolved.conf.d/10-encrypted-dns.conf is missing; resolution would be plaintext" >&2
+  failures=$((failures + 1))
+elif [[ $(sed -n 's/^DNS=//p' "$resolved_dropin") != "$quad9_dns" ]]; then
+  echo "FAIL the resolved drop-in does not send every name to the four Quad9 addresses" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'FallbackDNS=' "$resolved_dropin" ||
+     ! grep -qxF 'Domains=~.' "$resolved_dropin" ||
+     ! grep -qxF 'DNSOverTLS=yes' "$resolved_dropin" ||
+     ! grep -qxF 'DNSSEC=yes' "$resolved_dropin" ||
+     ! grep -qxF 'LLMNR=no' "$resolved_dropin" ||
+     ! grep -qxF 'MulticastDNS=no' "$resolved_dropin"; then
+  echo "FAIL the resolved drop-in does not pin strict DoT, DNSSEC, the default route, and silent discovery" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF "$resolved_readback" "$repo_root/tests/verify-image.sh" ||
+     ! grep -qxF "$quad9_expect" "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer reads the merged resolved config back against the Quad9 list" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the overlay pins Quad9 over strict DoT and the verifier reads it back"
+fi
+
+# NetworkManager must not manage DNS, so a DHCP lease cannot add a plaintext
+# server. `ipv4.ignore-auto-dns` is a per-profile key, not a default: NM warns
+# and ignores it in [connection], so the file must not carry it.
+nm_dropin=$repo_root/overlay/etc/NetworkManager/conf.d/90-dns-hardening.conf
+nm_readback='nm_config=$("$runtime" run --rm "$image" NetworkManager --print-config 2>&1) \'
+if [[ ! -f $nm_dropin ]]; then
+  echo "FAIL overlay/etc/NetworkManager/conf.d/90-dns-hardening.conf is missing" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'dns=none' "$nm_dropin" ||
+     ! grep -qxF 'hostname-mode=none' "$nm_dropin" ||
+     ! grep -qxF 'ipv4.dhcp-send-hostname=false' "$nm_dropin" ||
+     ! grep -qxF 'ipv6.dhcp-send-hostname=false' "$nm_dropin" ||
+     ! grep -qxF 'connection.dns-over-tls=2' "$nm_dropin" ||
+     ! grep -qxF 'connection.dnssec=2' "$nm_dropin" ||
+     ! grep -qxF 'connection.llmnr=0' "$nm_dropin" ||
+     ! grep -qxF 'connection.mdns=0' "$nm_dropin" ||
+     ! grep -qxF 'enabled=false' "$nm_dropin"; then
+  echo "FAIL the NetworkManager drop-in does not pin DNS ownership, hostname silence, and strict per-link DNS" >&2
+  failures=$((failures + 1))
+elif grep -q 'ignore-auto-dns' "$nm_dropin"; then
+  echo "FAIL the NetworkManager drop-in carries ignore-auto-dns, which NM ignores in [connection]" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF "$nm_readback" "$repo_root/tests/verify-image.sh" ||
+     ! grep -qxF "for want in 'dns=none' 'hostname-mode=none' \\" "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer reads the NetworkManager config back" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the overlay hands DNS to resolved and silences the lease, and the verifier reads it back"
+fi
+
+# The image ships no static hostname and an empty machine id. A machine id
+# baked at build time would make every host the same node, and a hostname would
+# travel in every lease and report. An overlay copy of /etc/hostname cannot
+# land either: podman bind-mounts that file for every build step, so the copy
+# goes into the mount and never into the layer. A container cannot show the
+# hostname, because podman writes its own, so the source trees are asserted
+# here and the image gate proves the machine id is empty.
+hostname_files=$(find "$repo_root/overlay" "$repo_root/modules" -path '*/etc/hostname' -print 2>/dev/null || true)
+if [[ -n $hostname_files ]]; then
+  echo "FAIL a source tree ships /etc/hostname, which podman shadows during build:" >&2
+  printf '%s\n' "$hostname_files" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'machine_id_probe=$(mktemp)' "$repo_root/tests/verify-image.sh" ||
+     ! grep -qF 'cp "$probe:/etc/machine-id"' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer proves the machine-id is empty in the image" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   no source tree ships a hostname, and the verifier proves the machine-id is empty"
+fi
+
+# firewalld keeps its pinned defaults, and the backend is nftables, so a base
+# bump cannot change rule semantics under the same zone file.
+firewalld_conf=$repo_root/overlay/etc/firewalld/firewalld.conf
+if [[ ! -f $firewalld_conf ]]; then
+  echo "FAIL overlay/etc/firewalld/firewalld.conf is missing; the posture would be inherited" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'DefaultZone=public' "$firewalld_conf" ||
+     ! grep -qxF 'FirewallBackend=nftables' "$firewalld_conf" ||
+     ! grep -qxF 'IndividualCalls=no' "$firewalld_conf" ||
+     ! grep -qxF 'FlushAllOnReload=yes' "$firewalld_conf"; then
+  echo "FAIL overlay/etc/firewalld/firewalld.conf does not pin the zone, backend, and reload behaviour" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF "for want in 'DefaultZone=public' 'FirewallBackend=nftables' \\" "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer reads the pinned firewalld defaults back" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the overlay pins the firewalld defaults and the verifier reads them back"
+fi
+
+# Time is NTS-only from two providers. A pool or a DHCP source directory would
+# add a plaintext server that an on-path device can steer.
+chrony_conf=$repo_root/overlay/etc/chrony.conf
+if [[ ! -f $chrony_conf ]]; then
+  echo "FAIL overlay/etc/chrony.conf is missing" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'server time.cloudflare.com iburst nts' "$chrony_conf" ||
+     ! grep -qxF 'server nts.netnod.se iburst nts' "$chrony_conf" ||
+     ! grep -qxF 'ntsdumpdir /var/lib/chrony' "$chrony_conf"; then
+  echo "FAIL overlay/etc/chrony.conf does not name both NTS providers and the cookie dump" >&2
+  failures=$((failures + 1))
+elif grep -qE '^(pool|sourcedir) ' "$chrony_conf"; then
+  echo "FAIL overlay/etc/chrony.conf still accepts a plaintext time source" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'chrony_config=$("$runtime" run --rm "$image" chronyd -p -f /etc/chrony.conf) \' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer parses the chrony config in the image" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the overlay ships NTS-only time and the verifier parses it back"
+fi
+
+# The LAN advertisement, the weekly Fedora count, and the location service are
+# masked. avahi is a base package, so its mask is shared; geoclue arrives with
+# the desktop's portal, so its mask travels with that module.
+mask_failures=0
+for pair in \
+  'overlay/etc/systemd/system/avahi-daemon.service' \
+  'overlay/etc/systemd/system/avahi-daemon.socket' \
+  'overlay/etc/systemd/system/rpm-ostree-countme.timer' \
+  'modules/desktop/etc/systemd/system/geoclue.service'; do
+  path=$repo_root/$pair
+  if [[ ! -L $path || $(readlink "$path") != /dev/null ]]; then
+    echo "FAIL ${pair} is not a mask to /dev/null" >&2
+    mask_failures=1
+  fi
+done
+if ((mask_failures)); then
+  failures=$((failures + 1))
+elif ! grep -qxF 'for unit in avahi-daemon.service avahi-daemon.socket rpm-ostree-countme.timer; do' "$repo_root/tests/verify-image.sh" ||
+     ! grep -qF 'systemctl is-enabled geoclue.service' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer checks the masked units" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the overlay masks avahi, the countme timer, and geoclue, and the verifier checks them"
+fi
+
+# Every login shell opts the client tools out of analytics.
+telemetry_profile=$repo_root/overlay/etc/profile.d/90-no-telemetry.sh
+if [[ ! -f $telemetry_profile ]]; then
+  echo "FAIL overlay/etc/profile.d/90-no-telemetry.sh is missing" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'export HOMEBREW_NO_ANALYTICS=1' "$telemetry_profile" ||
+     ! grep -qxF 'export NPM_CONFIG_UPDATE_NOTIFIER=false' "$telemetry_profile" ||
+     ! grep -qxF 'export NPM_CONFIG_FUND=false' "$telemetry_profile" ||
+     ! grep -qxF 'export DO_NOT_TRACK=1' "$telemetry_profile"; then
+  echo "FAIL the profile drop-in does not opt Homebrew and npm out of analytics" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'grep -qxF "$want" /etc/profile.d/90-no-telemetry.sh' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer reads the profile drop-in back" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the profile drop-in opts Homebrew and npm out, and the verifier reads it back"
+fi
+
+# The browsers read one machine policy each. The JSON must parse, and each key
+# that stops telemetry, sync, suggestions, and the browser resolver must be
+# present, because a malformed file is ignored whole.
+firefox_policy=$repo_root/modules/desktop/etc/firefox/policies/policies.json
+chromium_policy=$repo_root/modules/desktop/etc/chromium/policies/managed/ultus-telemetry.json
+browser_failures=0
+for policy in "$firefox_policy" "$chromium_policy"; do
+  if [[ ! -f $policy ]]; then
+    echo "FAIL ${policy#"$repo_root"/} is missing" >&2
+    browser_failures=1
+  elif ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$policy" 2>/dev/null; then
+    echo "FAIL ${policy#"$repo_root"/} is not valid JSON" >&2
+    browser_failures=1
+  fi
+done
+for want in '"DisableTelemetry": true' '"DisableFirefoxStudies": true' \
+  '"DisableFirefoxAccounts": true' '"SearchSuggestEnabled": false' \
+  '"DNSOverHTTPS"' '"WebSuggestions": false' '"OnlineEnabled": false'; do
+  grep -qF "$want" "$firefox_policy" 2>/dev/null || {
+    echo "FAIL the Firefox policy does not carry '${want}'" >&2
+    browser_failures=1
+  }
+done
+for want in '"MetricsReportingEnabled": false' '"CloudReportingEnabled": false' \
+  '"UrlKeyedAnonymizedDataCollectionEnabled": false' \
+  '"SearchSuggestEnabled": false' '"SyncDisabled": true' \
+  '"DnsOverHttpsMode": "off"'; do
+  grep -qF "$want" "$chromium_policy" 2>/dev/null || {
+    echo "FAIL the Chromium policy does not carry '${want}'" >&2
+    browser_failures=1
+  }
+done
+if ((browser_failures)); then
+  failures=$((failures + 1))
+elif ! grep -qF 'firefox_policy=/etc/firefox/policies/policies.json' "$repo_root/tests/verify-image.sh" ||
+     ! grep -qF 'chromium_policy=/etc/chromium/policies/managed/ultus-telemetry.json' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh no longer reads the browser policies back" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the desktop ships valid Firefox and Chromium telemetry policies, and the verifier reads them back"
 fi
 
 # job_block <name>: print one job from $workflow, so every job assertion reads

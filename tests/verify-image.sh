@@ -268,6 +268,146 @@ if [[ $zone_services != 'dhcpv6-client ssh' ]]; then
   exit 1
 fi
 echo "ok   the public zone allows exactly dhcpv6-client and ssh (#116)"
+# The host must not carry a build identity. systemd generates /etc/machine-id
+# on first boot, and a baked value would make every host the same node. The
+# image must also ship no static hostname, which would travel in every lease
+# and report. A container cannot show the hostname: podman writes its own
+# /etc/hostname into every container it creates, and podman 4.9 puts it in the
+# created container's storage, so `podman cp` reads that copy rather than the
+# image's. `tests/test-static.sh` asserts that no source tree ships one, and
+# this gate proves the machine id is empty.
+probe=$("$runtime" create "$image") \
+  || { echo "FAIL podman cannot create a probe container" >&2; exit 1; }
+machine_id_probe=$(mktemp)
+cleanup_probe() {
+  "$runtime" rm -f "$probe" >/dev/null 2>&1 || true
+  rm -f "$machine_id_probe"
+}
+trap cleanup_probe EXIT
+if ! "$runtime" cp "$probe:/etc/machine-id" "$machine_id_probe" >/dev/null 2>&1; then
+  echo "FAIL the image has no /etc/machine-id" >&2
+  exit 1
+fi
+machine_id_bytes=$(wc -c < "$machine_id_probe")
+cleanup_probe
+trap - EXIT
+if ((machine_id_bytes != 0)); then
+  echo "FAIL /etc/machine-id is ${machine_id_bytes} bytes; it must be empty" >&2
+  exit 1
+fi
+echo "ok   /etc/machine-id is empty, so no build identity ships"
+# A DHCP lease must not introduce a server beside Quad9; DNS is resolved's only
+# responsibility. Read the merged config, not only the drop-in, because resolved
+# takes the last assignment of each key.
+resolved_config=$("$runtime" run --rm "$image" systemd-analyze cat-config systemd/resolved.conf) \
+  || { echo "FAIL systemd-analyze cannot read the merged resolved config" >&2; exit 1; }
+resolved_key() {
+  printf '%s\n' "$resolved_config" |
+    awk -v key="$1" '
+      { line = $0; sub(/^[[:space:]]+/, "", line) }
+      line ~ "^" key "=" { value = line; sub(/^[^=]*=/, "", value) }
+      END { print value }
+    '
+}
+quad9_dns='9.9.9.9#dns.quad9.net 149.112.112.112#dns.quad9.net 2620:fe::fe#dns.quad9.net 2620:fe::9#dns.quad9.net'
+resolved_want=(
+  "DNS=$quad9_dns"
+  'FallbackDNS='
+  'Domains=~.'
+  'DNSOverTLS=yes'
+  'DNSSEC=yes'
+  'LLMNR=no'
+  'MulticastDNS=no'
+)
+for want in "${resolved_want[@]}"; do
+  key=${want%%=*}
+  value=${want#*=}
+  if [[ $(resolved_key "$key") != "$value" ]]; then
+    echo "FAIL the merged resolved config has ${key}='$(resolved_key "$key")', expected '${value}'" >&2
+    exit 1
+  fi
+done
+if [[ $("$runtime" run --rm "$image" systemctl is-enabled systemd-resolved 2>&1) != enabled ]]; then
+  echo "FAIL systemd-resolved is not enabled in the image" >&2
+  exit 1
+fi
+resolv_link=$("$runtime" run --rm "$image" readlink /etc/resolv.conf 2>/dev/null) || true
+if [[ $resolv_link != *systemd/resolve/stub-resolv.conf ]]; then
+  echo "FAIL /etc/resolv.conf does not point at the resolved stub (${resolv_link:-not a symlink})" >&2
+  exit 1
+fi
+echo "ok   resolved is enabled, serves the stub, and sends every name to Quad9 over TLS with DNSSEC"
+# NetworkManager must not manage DNS at all, must not send a hostname, and must
+# not probe a connectivity URL. Take stderr too: an unknown key in the drop-in is
+# a warning, and a warning means the line did nothing.
+nm_config=$("$runtime" run --rm "$image" NetworkManager --print-config 2>&1) \
+  || { echo "FAIL NetworkManager cannot print its configuration" >&2; exit 1; }
+for want in 'dns=none' 'hostname-mode=none' \
+  'ipv4.dhcp-send-hostname=false' 'ipv6.dhcp-send-hostname=false' \
+  'connection.dns-over-tls=2' 'connection.dnssec=2' \
+  'connection.llmnr=0' 'connection.mdns=0' \
+  'enabled=false'; do
+  if ! grep -qxF "$want" <<<"$nm_config"; then
+    echo "FAIL NetworkManager does not resolve '${want}'" >&2
+    exit 1
+  fi
+done
+if grep -q 'WARNING: unknown key' <<<"$nm_config"; then
+  echo "FAIL a NetworkManager drop-in carries a key NetworkManager ignores:" >&2
+  grep 'WARNING: unknown key' <<<"$nm_config" >&2
+  exit 1
+fi
+echo "ok   NetworkManager leaves DNS to resolved, sends no hostname, and runs no connectivity probe"
+# The firewalld defaults are pinned rather than inherited, and the backend is
+# nftables, so a base bump cannot change rule semantics.
+for want in 'DefaultZone=public' 'FirewallBackend=nftables' \
+  'IndividualCalls=no' 'FlushAllOnReload=yes'; do
+  if ! "$runtime" run --rm "$image" grep -qxF "$want" /etc/firewalld/firewalld.conf; then
+    echo "FAIL /etc/firewalld/firewalld.conf does not carry '${want}'" >&2
+    exit 1
+  fi
+done
+default_zone=$("$runtime" run --rm "$image" firewall-offline-cmd --get-default-zone) \
+  || { echo "FAIL firewall-offline-cmd cannot read the default zone" >&2; exit 1; }
+if [[ $default_zone != public ]]; then
+  echo "FAIL the firewalld default zone is '${default_zone}', expected public" >&2
+  exit 1
+fi
+echo "ok   firewalld pins the public default zone on nftables and flushes on reload"
+# Plaintext time is gone: the parsed chrony config carries both NTS servers and
+# no pool or DHCP source. chronyd -p exits non-zero on a syntax error.
+chrony_config=$("$runtime" run --rm "$image" chronyd -p -f /etc/chrony.conf) \
+  || { echo "FAIL chronyd cannot parse /etc/chrony.conf" >&2; exit 1; }
+for want in 'server time.cloudflare.com iburst nts' 'server nts.netnod.se iburst nts'; do
+  if ! grep -qxF "$want" <<<"$chrony_config"; then
+    echo "FAIL the parsed chrony config does not carry '${want}'" >&2
+    exit 1
+  fi
+done
+if grep -qE '^(pool|sourcedir) ' <<<"$chrony_config"; then
+  echo "FAIL the parsed chrony config still accepts a plaintext source:" >&2
+  grep -E '^(pool|sourcedir) ' <<<"$chrony_config" >&2
+  exit 1
+fi
+echo "ok   chrony uses two NTS providers and accepts no plaintext time source"
+# The LAN advertisement and the weekly Fedora count are masked in every role.
+for unit in avahi-daemon.service avahi-daemon.socket rpm-ostree-countme.timer; do
+  state=$("$runtime" run --rm "$image" systemctl is-enabled "$unit" 2>&1 || true)
+  if [[ $state != masked ]]; then
+    echo "FAIL ${unit} is '${state}', expected masked" >&2
+    exit 1
+  fi
+done
+echo "ok   avahi and the rpm-ostree countme timer are masked"
+# Every login shell opts the client tools out of analytics.
+for want in 'export HOMEBREW_NO_ANALYTICS=1' 'export NPM_CONFIG_UPDATE_NOTIFIER=false' \
+  'export NPM_CONFIG_FUND=false' 'export DO_NOT_TRACK=1'; do
+  if ! "$runtime" run --rm "$image" grep -qxF "$want" /etc/profile.d/90-no-telemetry.sh; then
+    echo "FAIL /etc/profile.d/90-no-telemetry.sh does not carry '${want}'" >&2
+    exit 1
+  fi
+done
+echo "ok   the profile drop-in opts Homebrew and npm out of analytics"
 # Every name in every manifest has to resolve in the built image. Query them in
 # one call, so a silently dropped name fails here rather than at the first
 # login, and a new manifest entry is covered without touching this script. Some
@@ -332,6 +472,36 @@ if ((!headless && !server)); then
     'org.freedesktop.impl.portal.FileChooser=gtk;' \
     /etc/xdg-desktop-portal/niri-portals.conf \
     || { echo "FAIL the file-chooser portal override is missing or wrong" >&2; exit 1; }
+  # Location is the one portal surface that reaches a third party. The package
+  # stays because the portal depends on it; the unit is masked, so activation
+  # fails instead of starting a location service.
+  state=$("$runtime" run --rm "$image" systemctl is-enabled geoclue.service 2>&1 || true)
+  if [[ $state != masked ]]; then
+    echo "FAIL geoclue.service is '${state}', expected masked" >&2
+    exit 1
+  fi
+  # The browsers read one machine policy each. Assert the keys that stop
+  # telemetry, sync, suggestions, and the browser's own resolver.
+  firefox_policy=/etc/firefox/policies/policies.json
+  for want in '"DisableTelemetry": true' '"DisableFirefoxStudies": true' \
+    '"DisableFirefoxAccounts": true' '"SearchSuggestEnabled": false' \
+    '"DNSOverHTTPS"' '"WebSuggestions": false' '"OnlineEnabled": false'; do
+    if ! "$runtime" run --rm "$image" grep -qF "$want" "$firefox_policy"; then
+      echo "FAIL ${firefox_policy} does not carry '${want}'" >&2
+      exit 1
+    fi
+  done
+  chromium_policy=/etc/chromium/policies/managed/ultus-telemetry.json
+  for want in '"MetricsReportingEnabled": false' '"CloudReportingEnabled": false' \
+    '"UrlKeyedAnonymizedDataCollectionEnabled": false' \
+    '"SearchSuggestEnabled": false' '"SyncDisabled": true' \
+    '"DnsOverHttpsMode": "off"'; do
+    if ! "$runtime" run --rm "$image" grep -qF "$want" "$chromium_policy"; then
+      echo "FAIL ${chromium_policy} does not carry '${want}'" >&2
+      exit 1
+    fi
+  done
+  echo "ok   the desktop masks geoclue and disables browser telemetry, sync, suggestions, and DoH"
 fi
 # Steam pulls the 32-bit graphics stack through its own dependencies, so this
 # driver is not a manifest name and needs its own assertion. The dotfiles
