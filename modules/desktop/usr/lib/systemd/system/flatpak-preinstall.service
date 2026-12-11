@@ -1,0 +1,19 @@
+[Unit]
+Description=Install the Flatpaks the image declares
+Documentation=man:flatpak-preinstall(1)
+ConditionDirectoryNotEmpty=/usr/share/flatpak/preinstall.d
+Wants=network-online.target
+After=network-online.target flatpak-add-fedora-repos.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# network-online.target does not guarantee Flathub is reachable on a first
+# boot. Fail the gate here so Restart=on-failure retries until it is.
+ExecStartPre=/usr/bin/curl -fsS --max-time 30 -o /dev/null https://dl.flathub.org/repo/summary
+ExecStart=/usr/bin/flatpak preinstall -y
+Restart=on-failure
+RestartSec=5min
+
+[Install]
+WantedBy=multi-user.target

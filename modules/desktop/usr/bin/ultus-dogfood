@@ -1,0 +1,200 @@
+#!/bin/bash
+# On-hardware dogfood for the desktop image. Run it after the first graphical
+# login as the provisioned account; it needs no root. It asserts the contract a
+# VM cannot fully reach: both browsers by RPM, the Flatpak set the image
+# declares, the vendored Homebrew Brewfile, the npm globals, both first-boot
+# units, and that no systemd unit failed.
+#
+#   ultus-dogfood             # print PASS/FAIL lines, exit non-zero on any FAIL
+#   ultus-dogfood --report    # also tee the run to a timestamped log
+#
+# The expectations come from /usr/share/ultus-atomic/Brewfile, the same pin the
+# first-boot units apply, so a dotfiles refresh moves the checks with the image.
+set -uo pipefail
+
+readonly brewfile=/usr/share/ultus-atomic/Brewfile
+readonly marker=/var/lib/ultus-atomic/first-boot-tools.done
+readonly prefix=/home/linuxbrew/.linuxbrew
+readonly brew=$prefix/bin/brew
+
+pass=0
+fail=0
+ok() { printf 'PASS  %s\n' "$*"; pass=$((pass + 1)); }
+bad() { printf 'FAIL  %s\n' "$*"; fail=$((fail + 1)); }
+info() { printf 'INFO  %s\n' "$*"; }
+
+if [[ ${1:-} == --report ]]; then
+  dir=/var/lib/ultus-atomic
+  [[ -w $dir ]] || dir=$HOME
+  report=$dir/dogfood-$(date -u +%Y%m%dT%H%M%SZ).log
+  exec > >(tee -a "$report") 2>&1
+  info "report: $report"
+fi
+
+if (( EUID == 0 )); then
+  info "running as root; Homebrew and npm checks run as the first regular account"
+fi
+
+# Same rule as first-boot-tools.sh: the first ordinary uid with a home and a
+# login shell owns the Homebrew and npm install.
+user=$(id -un)
+home=$HOME
+if (( EUID == 0 )); then
+  while IFS=: read -r name _ uid _ _ home_dir login_shell; do
+    (( uid >= 1000 && uid < 60000 )) || continue
+    case $login_shell in ''|*/nologin|*/false) continue ;; esac
+    [[ -d $home_dir ]] || continue
+    user=$name home=$home_dir
+    break
+  done < /etc/passwd
+fi
+as_user() {
+  if (( EUID == 0 )); then
+    runuser -u "$user" -- env HOME="$home" USER="$user" LOGNAME="$user" "$@"
+  else
+    env HOME="$home" USER="$user" LOGNAME="$user" "$@"
+  fi
+}
+
+if [[ ! -r $brewfile ]]; then
+  bad "missing ${brewfile}; the image is not the desktop build"
+  printf '\n%d passed, %d failed\n' "$pass" "$fail"
+  exit 1
+fi
+
+info "kernel: $(uname -r)"
+if command -v bootctl >/dev/null 2>&1; then
+  secure_boot=$(bootctl status 2>/dev/null | awk -F': *' '/Secure Boot:/ { print $2; exit }')
+  info "Secure Boot: ${secure_boot:-unknown}"
+fi
+
+printf '\nbrowsers\n'
+for rpm in firefox chromium; do
+  if version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$rpm" 2>/dev/null); then
+    ok "RPM $rpm $version"
+  else
+    bad "RPM $rpm is not installed"
+  fi
+done
+
+printf '\nfirst-boot units\n'
+for unit in flatpak-preinstall.service ultus-atomic-first-boot-tools.service; do
+  state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+  if [[ $state == enabled ]]; then
+    ok "unit $unit enabled"
+  else
+    bad "unit $unit is '${state:-unknown}', expected enabled"
+  fi
+done
+if [[ -f $marker ]]; then
+  ok "first-boot marker present ($(cat "$marker"))"
+else
+  bad "first-boot marker missing: $marker"
+fi
+failed=$(systemctl --failed --no-legend --plain 2>/dev/null |
+  awk '$1 ~ /\.(service|socket|mount|timer|target)$/ { print $1 }')
+if [[ -z $failed ]]; then
+  ok "no failed systemd units"
+else
+  bad "failed systemd units: ${failed//$'\n'/, }"
+fi
+
+printf '\nHomebrew\n'
+if [[ -x $brew ]]; then
+  ok "Homebrew at $prefix ($("$brew" --version 2>/dev/null | head -1))"
+else
+  bad "Homebrew missing at $prefix"
+fi
+mapfile -t taps < <(sed -nE 's/^tap "([^"]+)".*/\1/p' "$brewfile")
+mapfile -t formulae < <(sed -nE 's/^brew "([^"]+)".*/\1/p' "$brewfile")
+mapfile -t casks < <(sed -nE 's/^cask "([^"]+)".*/\1/p' "$brewfile")
+if [[ -x $brew ]]; then
+  missing=()
+  for tap in "${taps[@]}"; do
+    as_user "$brew" tap | grep -qxF "$tap" || missing+=("$tap")
+  done
+  if ((${#missing[@]} == 0)); then
+    ok "all ${#taps[@]} Homebrew taps present"
+  else
+    bad "missing Homebrew taps: ${missing[*]}"
+  fi
+  missing=()
+  for formula in "${formulae[@]}"; do
+    as_user "$brew" list --formula "${formula##*/}" >/dev/null 2>&1 ||
+      missing+=("$formula")
+  done
+  if ((${#missing[@]} == 0)); then
+    ok "all ${#formulae[@]} Homebrew formulae present"
+  else
+    bad "missing Homebrew formulae: ${missing[*]}"
+  fi
+  missing=()
+  for cask in "${casks[@]}"; do
+    as_user "$brew" list --cask "$cask" >/dev/null 2>&1 || missing+=("$cask")
+  done
+  if ((${#missing[@]} == 0)); then
+    ok "all ${#casks[@]} Homebrew casks present"
+  else
+    bad "missing Homebrew casks: ${missing[*]}"
+  fi
+fi
+
+printf '\nnpm globals\n'
+mapfile -t npms < <(sed -nE 's/^npm "([^"]+)"$/\1/p' "$brewfile")
+missing=()
+for pkg in "${npms[@]}"; do
+  as_user env NPM_CONFIG_PREFIX="$home/.local" npm ls -g --depth=0 "$pkg" \
+    >/dev/null 2>&1 || missing+=("$pkg")
+done
+if ((${#missing[@]} == 0)); then
+  ok "all ${#npms[@]} npm globals present under $home/.local"
+else
+  bad "missing npm globals: ${missing[*]}"
+fi
+
+printf '\nFlatpaks\n'
+mapfile -t flatpaks < <(sed -nE 's/^flatpak "([^"]+)".*/\1/p' "$brewfile")
+# Firefox and Chromium ship as RPMs and Goose needs a bundle remote the image
+# cannot add, so the declaration skips these three. Keep this list identical to
+# 55-first-boot-tools.sh; tests/test-static.sh pins both.
+excluded=(org.mozilla.firefox org.chromium.Chromium io.github.block.Goose)
+installed=$(flatpak list --app --columns=application 2>/dev/null || true)
+if [[ -z $installed ]]; then
+  bad "flatpak list returned nothing; is the session up and flatpak installed?"
+else
+  missing=()
+  expected=0
+  for app in "${flatpaks[@]}"; do
+    skip=0
+    for name in "${excluded[@]}"; do
+      if [[ $app == "$name" ]]; then
+        skip=1
+        break
+      fi
+    done
+    if ((skip)); then
+      continue
+    fi
+    expected=$((expected + 1))
+    grep -qxF "$app" <<<"$installed" || missing+=("$app")
+  done
+  if ((${#missing[@]} == 0)); then
+    ok "all $expected declared Flatpaks installed (${#excluded[@]} excluded)"
+  else
+    bad "missing Flatpaks (${#missing[@]}/$expected): ${missing[*]}"
+  fi
+fi
+
+# The graphical session is optional here: the operator may run this over SSH.
+if (( EUID != 0 )) && [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
+  for unit in niri.service dms.service; do
+    if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+      info "user unit $unit active"
+    else
+      info "user unit $unit not active"
+    fi
+  done
+fi
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))

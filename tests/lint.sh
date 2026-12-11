@@ -49,6 +49,7 @@ bash_scripts=(
   tests/vm/lib/qemu.sh
   tests/vm/make-disk.sh
   modules/desktop/usr/libexec/ultus-atomic/build.d/50-desktop.sh
+  modules/desktop/usr/bin/ultus-dogfood
   modules/server/usr/libexec/ultus-atomic/build.d/50-server.sh
   modules/server/usr/libexec/ultus/ultus-data-prepare
   modules/server/usr/libexec/ultus/ultus-env

@@ -1,0 +1,91 @@
+# Vendored from ultus-net/dotfiles packages/Brewfile at commit
+# 5780ad153542259a0a2d11c35c76d862a339fb7f (2026-11-11).
+# Regenerate with:
+#   git -C ../dotfiles show <commit>:packages/Brewfile > manifests/Brewfile
+# One fix against that commit: azure-cli moved from a formula to a Linux-capable
+# cask, and the dotfiles still name the old form. The image applies the cask.
+tap "charmbracelet/tap"
+tap "valkyrie00/bbrew"
+# Improved shell history for zsh, bash, fish and nushell
+brew "atuin"
+# Microsoft Azure CLI 2.0
+cask "azure-cli"
+# Preexec and precmd functions for Bash (like Zsh)
+brew "bash-preexec"
+# Manage your dotfiles across multiple diverse machines, securely
+brew "chezmoi"
+# Load/unload environment variables based on $PWD
+brew "direnv"
+# Linux utility to get information on filesystems, like df but better
+brew "dysk"
+# Simple, fast and user-friendly alternative to find
+brew "fd"
+# GitHub command-line tool
+brew "gh"
+# Git credential helper that authenticates in browser using OAuth
+brew "git-credential-oauth"
+# Open-source GitLab command-line tool
+brew "glab"
+# Open source programming language to build simple/reliable/efficient software
+brew "go"
+# Sync files to and from cloud storage; the offsite restic copy's backend (docs/backup.md)
+brew "rclone"
+# Search tool like grep and The Silver Searcher
+brew "ripgrep"
+# Fast, secure, encrypted backup program used by backup.timer (docs/backup.md)
+brew "restic"
+# Static analysis and lint tool, for (ba)sh scripts
+brew "shellcheck"
+# Cross-shell prompt for astronauts
+brew "starship"
+# Stress test a computer system in various selectable ways
+brew "stress-ng"
+# Very fast implementation of tldr in Rust
+brew "tealdeer"
+# General purpose fuzzy finder TUI
+brew "television"
+# Ultra fast grep with query UI, fuzzy search, archive search, and more
+brew "ugrep"
+# Process YAML, JSON, XML, CSV and properties documents from the CLI
+brew "yq"
+# Shell extension to navigate your filesystem faster
+brew "zoxide"
+# A powerful terminal-based AI assistant for developers, providing intelligent coding assistance directly in your terminal.
+brew "charmbracelet/tap/crush", trusted: true
+cask "git-credential-manager"
+flatpak "com.discordapp.Discord"
+flatpak "com.github.Matoking.protontricks"
+flatpak "com.github.tchx84.Flatseal"
+flatpak "com.mattjakeman.ExtensionManager"
+flatpak "com.opera.Opera"
+flatpak "com.ranfdev.DistroShelf"
+flatpak "com.spotify.Client"
+flatpak "com.vysp3r.ProtonPlus"
+flatpak "io.github.block.Goose", remote: "goose-origin"
+flatpak "io.github.flattool.Warehouse"
+flatpak "io.missioncenter.MissionCenter"
+flatpak "org.chromium.Chromium"
+flatpak "org.gnome.Calculator"
+flatpak "org.gnome.Calendar"
+flatpak "org.gnome.Characters"
+flatpak "org.gnome.Contacts"
+flatpak "org.gnome.Firmware"
+flatpak "org.gnome.Logs"
+flatpak "org.gnome.Loupe"
+flatpak "org.gnome.NautilusPreviewer"
+flatpak "org.gnome.Papers"
+flatpak "org.gnome.Showtime"
+flatpak "org.gnome.TextEditor"
+flatpak "org.gnome.Weather"
+flatpak "org.gnome.baobab"
+flatpak "org.gnome.clocks"
+flatpak "org.gnome.font-viewer"
+flatpak "org.mozilla.firefox"
+flatpak "page.tesk.Refine"
+npm "@earendil-works/pi-coding-agent"
+npm "azure-functions-core-tools"
+npm "cline"
+npm "corepack"
+npm "kanban"
+npm "opencode-ai"
+npm "pnpm"
