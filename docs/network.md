@@ -24,11 +24,14 @@ warns and ignores it in `[connection]`, so `dns=none` is what keeps the lease ou
 
 The image ships no `/etc/hostname` and an empty `/etc/machine-id`. An overlay
 copy of the hostname cannot land, because podman bind-mounts `/etc/hostname` for
-every build step, so the copy goes into the mount and never into the layer. That
-is the same posture as an empty file: `hostname-mode=none` leaves the name alone,
-and `systemd` generates a machine id on first boot. `tests/verify-image.sh`
-creates a container and reads the layer with `podman cp`, so neither a hostname
-file nor a baked machine id can slip in.
+every build step, so the copy goes into the mount and never into the layer. The
+posture is the same as an empty file: `hostname-mode=none` leaves the name alone,
+and `systemd` generates a machine id on first boot. `tests/test-static.sh` fails
+if any source tree ships a hostname, and `tests/verify-image.sh` reads the
+created container's storage to prove the machine id is empty. A container cannot
+prove the hostname itself: podman writes its own `/etc/hostname` into every
+container, and podman 4.9 writes it into a created container's storage, so a read
+returns that copy instead of the image's.
 
 ### Override one network
 
@@ -132,5 +135,4 @@ systemctl is-enabled avahi-daemon.service geoclue.service rpm-ostree-countme.tim
 
 `tests/verify-image.sh` asserts the merged resolver config, the NetworkManager
 values, the firewalld defaults, the parsed chrony config, the masks, the profile
-drop-in, the absent hostname and empty machine id, and the browser policies
-against the built image.
+drop-in, the empty machine id, and the browser policies against the built image.

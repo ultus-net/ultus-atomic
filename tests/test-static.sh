@@ -1065,20 +1065,21 @@ fi
 # The image ships no static hostname and an empty machine id. A machine id
 # baked at build time would make every host the same node, and a hostname would
 # travel in every lease and report. An overlay copy of /etc/hostname cannot
-# land: podman bind-mounts that file for every build step, so the copy goes into
-# the mount and never into the layer. The image gate creates a container and
-# reads the layer with `podman cp`, so both files are asserted where they land.
-if [[ -e $repo_root/overlay/etc/hostname ]]; then
-  echo "FAIL overlay/etc/hostname is a no-op; podman bind-mounts it during build, so the file never lands in the image" >&2
+# land either: podman bind-mounts that file for every build step, so the copy
+# goes into the mount and never into the layer. A container cannot show the
+# hostname, because podman writes its own, so the source trees are asserted
+# here and the image gate proves the machine id is empty.
+hostname_files=$(find "$repo_root/overlay" "$repo_root/modules" -path '*/etc/hostname' -print 2>/dev/null || true)
+if [[ -n $hostname_files ]]; then
+  echo "FAIL a source tree ships /etc/hostname, which podman shadows during build:" >&2
+  printf '%s\n' "$hostname_files" >&2
   failures=$((failures + 1))
-elif ! grep -qxF 'hostname_probe=$(mktemp)' "$repo_root/tests/verify-image.sh" ||
-     ! grep -qxF 'machine_id_probe=$(mktemp)' "$repo_root/tests/verify-image.sh" ||
-     ! grep -qF 'cp "$probe:/etc/hostname"' "$repo_root/tests/verify-image.sh" ||
+elif ! grep -qxF 'machine_id_probe=$(mktemp)' "$repo_root/tests/verify-image.sh" ||
      ! grep -qF 'cp "$probe:/etc/machine-id"' "$repo_root/tests/verify-image.sh"; then
-  echo "FAIL tests/verify-image.sh no longer reads the hostname and machine-id from the image layer" >&2
+  echo "FAIL tests/verify-image.sh no longer proves the machine-id is empty in the image" >&2
   failures=$((failures + 1))
 else
-  echo "ok   the image ships no hostname and an empty machine-id, and the verifier reads both from the layer"
+  echo "ok   no source tree ships a hostname, and the verifier proves the machine-id is empty"
 fi
 
 # firewalld keeps its pinned defaults, and the backend is nftables, so a base

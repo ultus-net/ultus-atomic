@@ -242,21 +242,20 @@ fi
 echo "ok   the public zone allows exactly dhcpv6-client and ssh (#116)"
 # The host must not carry a build identity. systemd generates /etc/machine-id
 # on first boot, and a baked value would make every host the same node. The
-# image must also ship no static hostname, which would travel in every lease and
-# report. `podman cp` reads the created container's storage, not the runtime's
-# injected /etc/hostname, and `podman export` of the same image carries no
-# etc/hostname member either, so the two reads agree.
+# image must also ship no static hostname, which would travel in every lease
+# and report. A container cannot show the hostname: podman writes its own
+# /etc/hostname into every container it creates, and podman 4.9 puts it in the
+# created container's storage, so `podman cp` reads that copy rather than the
+# image's. `tests/test-static.sh` asserts that no source tree ships one, and
+# this gate proves the machine id is empty.
 probe=$("$runtime" create "$image") \
   || { echo "FAIL podman cannot create a probe container" >&2; exit 1; }
-hostname_probe=$(mktemp)
 machine_id_probe=$(mktemp)
 cleanup_probe() {
   "$runtime" rm -f "$probe" >/dev/null 2>&1 || true
-  rm -f "$hostname_probe" "$machine_id_probe"
+  rm -f "$machine_id_probe"
 }
 trap cleanup_probe EXIT
-hostname_ships=0
-"$runtime" cp "$probe:/etc/hostname" "$hostname_probe" >/dev/null 2>&1 && hostname_ships=1
 if ! "$runtime" cp "$probe:/etc/machine-id" "$machine_id_probe" >/dev/null 2>&1; then
   echo "FAIL the image has no /etc/machine-id" >&2
   exit 1
@@ -264,15 +263,11 @@ fi
 machine_id_bytes=$(wc -c < "$machine_id_probe")
 cleanup_probe
 trap - EXIT
-if ((hostname_ships)); then
-  echo "FAIL the image ships /etc/hostname; no static hostname may be baked in" >&2
-  exit 1
-fi
 if ((machine_id_bytes != 0)); then
   echo "FAIL /etc/machine-id is ${machine_id_bytes} bytes; it must be empty" >&2
   exit 1
 fi
-echo "ok   the image ships no /etc/hostname and an empty /etc/machine-id"
+echo "ok   /etc/machine-id is empty, so no build identity ships"
 # A DHCP lease must not introduce a server beside Quad9; DNS is resolved's only
 # responsibility. Read the merged config, not only the drop-in, because resolved
 # takes the last assignment of each key.
