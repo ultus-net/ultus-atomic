@@ -129,8 +129,20 @@ Each row earns its place because the VM cannot reach it. A pass means the eviden
 | Screen sharing | Share a screen from a browser | A live share, plus `systemctl --user status xdg-desktop-portal` |
 | Applications | Flathub set present, Steam launches one game | Screenshot of the game, and `lsmod | grep ntsync` |
 | Developer tooling | `node --version`, `npm --version`, then the dotfiles bootstrap | Bootstrap exit 0 and a provisioned shell (#96) |
+| Provisioning contract | `ultus-dogfood` in the provisioned account's shell | Exit 0, and the PASS lines for browsers, Flatpaks, Homebrew and npm |
 | Update and rollback | `bootc upgrade`, reboot, then `bootc rollback`, reboot | `bootc status` before and after each step |
 | Snapshots | Confirm absence | No btrbk package, timer, or config, matching #68 |
+
+### Automated provisioning check
+
+The image ships `ultus-dogfood` so the provisioning rows above are one command, not a manual hunt. Run it in the provisioned account's shell after the first graphical login; it needs no root:
+
+```bash
+ultus-dogfood            # PASS/FAIL lines, non-zero exit on any failure
+ultus-dogfood --report   # also tee to /var/lib/ultus-atomic/dogfood-<utc>.log, or $HOME
+```
+
+It reads `/usr/share/ultus-atomic/Brewfile`, the same pin the first-boot units apply, so a dotfiles refresh moves the expectations with the image. It checks both browsers as RPMs, the Flatpak set minus the three excluded apps, both first-boot units and the completion marker, every tap/formula/cask in the Brewfile, the seven npm globals under `$HOME/.local`, and that no systemd unit failed. Keep its exit status and PASS lines as the UAT evidence.
 
 ### The UAT record
 

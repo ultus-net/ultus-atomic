@@ -1,0 +1,16 @@
+[Unit]
+Description=Install Homebrew and the npm globals for the first regular account
+Documentation=https://github.com/ultus-net/ultus-atomic
+ConditionPathExists=!/var/lib/ultus-atomic/first-boot-tools.done
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/ultus-atomic/first-boot-tools.sh
+Restart=on-failure
+RestartSec=5min
+
+[Install]
+WantedBy=multi-user.target

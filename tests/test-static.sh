@@ -628,6 +628,125 @@ else
   fi
 fi
 
+# First-boot provisioning: the image applies a pinned copy of the dotfiles
+# Brewfile. The dotfiles repository is private, so the copy is the pin. These
+# checks keep the copy, the generated Flatpak declaration and the two units in
+# step. The counts are deliberate: a dotfiles refresh edits them.
+brewfile=$repo_root/manifests/Brewfile
+first_boot_script=$desktop_overlay/usr/libexec/ultus-atomic/first-boot-tools.sh
+first_boot_hook=$desktop_overlay/usr/libexec/ultus-atomic/build.d/55-first-boot-tools.sh
+flatpak_preinstall_unit=$desktop_overlay/usr/lib/systemd/system/flatpak-preinstall.service
+first_boot_unit=$desktop_overlay/usr/lib/systemd/system/ultus-atomic-first-boot-tools.service
+provision_failures=0
+for required in "$brewfile" "$first_boot_script" "$first_boot_hook" "$flatpak_preinstall_unit" "$first_boot_unit"; do
+  if [[ ! -e $required ]]; then
+    echo "FAIL first-boot provisioning is missing ${required#"$repo_root"/}" >&2
+    provision_failures=1
+  fi
+done
+if ((provision_failures == 0)); then
+  count_stanzas() { awk -v re="^$1 " '$0 ~ re { n++ } END { print n + 0 }' "$brewfile"; }
+  brew_count=$(count_stanzas brew)
+  cask_count=$(count_stanzas cask)
+  npm_count=$(count_stanzas npm)
+  flatpak_count=$(count_stanzas flatpak)
+  if [[ $brew_count != 22 || $cask_count != 2 || $npm_count != 7 || $flatpak_count != 29 ]]; then
+    echo "FAIL manifests/Brewfile changed shape: brew=${brew_count} cask=${cask_count} npm=${npm_count} flatpak=${flatpak_count}" >&2
+    provision_failures=1
+  fi
+  grep -qF 'excluded=(org.mozilla.firefox org.chromium.Chromium io.github.block.Goose)' "$first_boot_hook" || {
+    echo "FAIL the Flatpak generator does not skip the RPM duplicates and Goose" >&2
+    provision_failures=1
+  }
+  grep -qF 'for name in "${excluded[@]}"' "$first_boot_hook" || {
+    echo "FAIL the Flatpak generator does not consult the exclusion list" >&2
+    provision_failures=1
+  }
+  grep -qF 'Branch=stable' "$first_boot_hook" || {
+    echo "FAIL the Flatpak generator does not set the stable branch" >&2
+    provision_failures=1
+  }
+  grep -qF 'systemctl enable flatpak-preinstall.service ultus-atomic-first-boot-tools.service' "$first_boot_hook" || {
+    echo "FAIL the first-boot hook does not enable both units" >&2
+    provision_failures=1
+  }
+  for probe in 'HOMEBREW_NO_SUDO=1' 'NPM_CONFIG_PREFIX=' 'HOMEBREW_NO_AUTO_UPDATE=1' 'bundle --file=' '--force' 'first-boot-tools.done'; do
+    grep -qF -- "$probe" "$first_boot_script" || {
+      echo "FAIL the first-boot script dropped ${probe}" >&2
+      provision_failures=1
+    }
+  done
+  # brew bundle always writes Brewfile.lock.json and has no --no-lock switch,
+  # so the script must not pass one.
+  if grep -qF -- '--no-lock' "$first_boot_script"; then
+    echo "FAIL the first-boot script passes --no-lock, which brew bundle rejects" >&2
+    provision_failures=1
+  fi
+  # The completion marker must follow the failure guard, so a failed package
+  # cannot look like a finished first boot.
+  guard_line=$(grep -nF '(( failed == 0 )) ||' "$first_boot_script" | cut -d: -f1)
+  marker_line=$(grep -nF 'date -u +%FT%TZ > "$marker"' "$first_boot_script" | cut -d: -f1)
+  if [[ -z $guard_line || -z $marker_line || $guard_line -ge $marker_line ]]; then
+    echo "FAIL the first-boot script can write its marker without the failure guard" >&2
+    provision_failures=1
+  fi
+  for unit in "$flatpak_preinstall_unit" "$first_boot_unit"; do
+    grep -q '^Restart=on-failure' "$unit" || {
+      echo "FAIL ${unit#"$repo_root"/} has no retry" >&2
+      provision_failures=1
+    }
+  done
+  grep -qF 'ExecStartPre=/usr/bin/curl' "$flatpak_preinstall_unit" || {
+    echo "FAIL flatpak-preinstall.service has no connectivity gate" >&2
+    provision_failures=1
+  }
+  grep -qx 'chromium' "$desktop_manifest" || {
+    echo "FAIL packages-desktop.txt does not install chromium" >&2
+    provision_failures=1
+  }
+fi
+if ((provision_failures == 0)); then
+  echo "ok   the pinned Brewfile, the Flatpak declaration and both first-boot units agree"
+else
+  failures=$((failures + 1))
+fi
+
+# The image ships an on-hardware dogfood checker. It must read the same Brewfile
+# and exclusion list the first-boot hook applies, and it must stay a real gate
+# rather than a stub that always passes. The probes pin the expectation sources
+# and the failing exit; the image gate proves the script is present and runnable.
+dogfood=$desktop_overlay/usr/bin/ultus-dogfood
+if [[ ! -e $dogfood ]]; then
+  echo "FAIL the image ships no usr/bin/ultus-dogfood" >&2
+  failures=$((failures + 1))
+elif [[ ! -x $dogfood ]]; then
+  echo "FAIL usr/bin/ultus-dogfood is not executable" >&2
+  failures=$((failures + 1))
+else
+  dogfood_failures=0
+  for probe in \
+    '/usr/share/ultus-atomic/Brewfile' \
+    'flatpak-preinstall.service' \
+    'ultus-atomic-first-boot-tools.service' \
+    'first-boot-tools.done' \
+    'excluded=(org.mozilla.firefox org.chromium.Chromium io.github.block.Goose)' \
+    'list --formula' \
+    'list --cask' \
+    'npm ls -g' \
+    'flatpak list' \
+    'exit 1'; do
+    grep -qF -- "$probe" "$dogfood" || {
+      echo "FAIL usr/bin/ultus-dogfood dropped: ${probe}" >&2
+      dogfood_failures=1
+    }
+  done
+  if ((dogfood_failures == 0)); then
+    echo "ok   ultus-dogfood checks the Brewfile, the Flatpak set, both units and the npm globals"
+  else
+    failures=$((failures + 1))
+  fi
+fi
+
 # The greeter seeds a session choice before greetd starts, and a seeded file is
 # JSON the greeter can read.
 all_module_units=$(find "$desktop_overlay/usr/lib/systemd" -type f -name '*.service' 2>/dev/null || true)
@@ -970,6 +1089,36 @@ elif ! grep -qxF "$dnf_readback" "$repo_root/tests/verify-image.sh"; then
   failures=$((failures + 1))
 else
   echo "ok   the overlay ships the dnf.conf defaults and the verifier reads them back"
+fi
+
+# A bootc composefs root is read-only, so systemd-remount-fs cannot remount it
+# rw and fails on every boot. Anaconda-installed bootc systems hit this even
+# when the bootc-installed VM does not, so the image ships a drop-in that skips
+# the unit only while / is not writable. A writable-root install still runs it.
+remount_dropin=$repo_root/overlay/usr/lib/systemd/system/systemd-remount-fs.service.d/10-composefs-skip.conf
+if [[ ! -f $remount_dropin ]]; then
+  echo "FAIL the systemd-remount-fs composefs drop-in is missing" >&2
+  failures=$((failures + 1))
+elif ! grep -qxF 'ConditionPathIsReadWrite=/' "$remount_dropin"; then
+  echo "FAIL the systemd-remount-fs drop-in does not skip a read-only /" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the systemd-remount-fs drop-in skips only a read-only /"
+fi
+
+# bootc runs bootupd only at install time and never runs bootupctl update
+# afterwards, so the bootupd unit fails on a bootc system without an adopted
+# bootloader. Fedora documents masking the unit to disable automatic updates,
+# so the image masks it and leaves bootloader updates as a manual step.
+bootloader_mask=$repo_root/overlay/etc/systemd/system/bootloader-update.service
+if [[ ! -L $bootloader_mask ]]; then
+  echo "FAIL bootloader-update.service is not masked in the overlay" >&2
+  failures=$((failures + 1))
+elif [[ $(readlink "$bootloader_mask") != /dev/null ]]; then
+  echo "FAIL bootloader-update.service mask does not point at /dev/null" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   bootloader-update.service is masked so bootupd cannot fail a boot"
 fi
 
 # The image enables firewalld and the overlay replaces the public zone with a

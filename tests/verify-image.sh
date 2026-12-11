@@ -129,6 +129,34 @@ IN_IMAGE
 echo "ok   the desktop contract holds: image units verify, bindings resolve, the greeter and a session start, first-login is bounded"
 fi
 
+# The first-boot provisioning is wired: the image carries the pinned Brewfile,
+# declares the Flathub apps without the two RPM duplicates or Goose, and both
+# units are enabled. The desktop contract above already verifies the units.
+if ((!headless && !server)); then
+  "$runtime" run --rm "$image" test -f /usr/share/ultus-atomic/Brewfile ||
+    { echo "FAIL the image does not carry /usr/share/ultus-atomic/Brewfile" >&2; exit 1; }
+  "$runtime" run --rm "$image" test -x /usr/bin/ultus-dogfood ||
+    { echo "FAIL the image does not ship an executable /usr/bin/ultus-dogfood" >&2; exit 1; }
+  preinstall_count=$("$runtime" run --rm "$image" sh -c \
+    'cat /usr/share/flatpak/preinstall.d/*.preinstall' | grep -c '^\[Flatpak Preinstall ')
+  if [[ $preinstall_count != 26 ]]; then
+    echo "FAIL the image declares ${preinstall_count} Flatpaks, expected 26" >&2
+    exit 1
+  fi
+  for app in org.mozilla.firefox org.chromium.Chromium io.github.block.Goose; do
+    if "$runtime" run --rm "$image" grep -qF "$app" \
+        /usr/share/flatpak/preinstall.d/50-ultus-atomic.preinstall; then
+      echo "FAIL the Flatpak declaration includes ${app}" >&2
+      exit 1
+    fi
+  done
+  for unit in flatpak-preinstall.service ultus-atomic-first-boot-tools.service; do
+    "$runtime" run --rm "$image" systemctl is-enabled "$unit" | grep -qx enabled ||
+      { echo "FAIL ${unit} is not enabled in the desktop image" >&2; exit 1; }
+  done
+  echo "ok   the first-boot provisioning is wired: ${preinstall_count} Flatpaks declared, both units enabled"
+fi
+
 # Every path the module ships must be present in the image, so the relocated
 # overlay is proven to land where systemd and the session look. The paths come
 # from the tree, not from a list of product names, so a swapped desktop is
@@ -402,6 +430,13 @@ fi
 state=$("$runtime" run --rm "$image" systemctl is-enabled sshd.service 2>&1 || true)
 if [[ $state != disabled ]]; then
   echo "FAIL sshd.service is '${state}', expected disabled" >&2
+  exit 1
+fi
+# bootc runs bootupd only at install time and never runs bootupctl update after,
+# so the base's enabled unit fails on a first boot. The overlay masks it.
+state=$("$runtime" run --rm "$image" systemctl is-enabled bootloader-update.service 2>&1 || true)
+if [[ $state != masked ]]; then
+  echo "FAIL bootloader-update.service is '${state}', expected masked" >&2
   exit 1
 fi
 # The spec bakes Tailscale into every role, so the daemon is enabled in every
