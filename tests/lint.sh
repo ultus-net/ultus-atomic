@@ -31,8 +31,6 @@ bash_scripts=(
   build/manifest.sh
   build/apt-mirror.sh
   build/install-packages.sh
-  build/package-lock.sh
-  build/compare-lock.sh
   build/check-kernel-devel.sh
   build/check-manifest-name.sh
   build/build-nvidia-modules.sh
@@ -41,8 +39,6 @@ bash_scripts=(
   tests/test-signing.sh
   tests/test-static.sh
   tests/test-agent-container.sh
-  tests/test-lock-drift.sh
-  tests/test-lock-exact.sh
   tests/test-apt-mirror.sh
   tests/test-sudo-keeper.sh
   tests/verify-image.sh
@@ -62,10 +58,8 @@ bash_scripts=(
   modules/server/usr/libexec/ultus/ultus-health
   modules/server/usr/libexec/ultus/ultus-backup
   modules/server/usr/libexec/ultus/ultus-update-window
-  modules/server/usr/libexec/ultus/ultus-workload-update
   tests/test-server-env.sh
   tests/test-server-isolation.sh
-  tests/test-workload-update.sh
   tests/workload-image-smoke.sh
 )
 posix_scripts=(
@@ -90,4 +84,4 @@ done
 "$runtime" run --rm -v "$repo_root:/mnt:ro" -w /mnt "$actionlint_image" \
   .github/workflows/ci.yml .github/workflows/workload-image.yml
 
-bash tests/test-static.sh && bash tests/test-agent-container.sh && bash tests/test-lock-drift.sh && bash tests/test-lock-exact.sh && bash tests/test-apt-mirror.sh && bash tests/test-sudo-keeper.sh
+bash tests/test-static.sh && bash tests/test-agent-container.sh && bash tests/test-apt-mirror.sh && bash tests/test-sudo-keeper.sh

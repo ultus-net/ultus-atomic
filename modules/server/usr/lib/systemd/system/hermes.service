@@ -11,7 +11,9 @@ Type=simple
 User=agents
 Environment=HOME=/var/lib/agents
 Environment=XDG_RUNTIME_DIR=/run/user/1000
-Environment=HERMES_IMAGE=docker.io/nousresearch/hermes-agent@sha256:41468459379a943cf0a25a55589e230d244bd9f95b83cff5eca789470c892fac
+# The image floats on a tag and the label below opts this container into
+# `podman auto-update`. The timer that drives it lands with the service stack.
+Environment=HERMES_IMAGE=docker.io/nousresearch/hermes-agent:latest
 Environment=HERMES_DASHBOARD=1
 Environment=API_SERVER_ENABLED=true
 Environment=API_SERVER_HOST=0.0.0.0
@@ -20,6 +22,7 @@ Environment=PGID=1000
 EnvironmentFile=/run/ultus/hermes.env
 EnvironmentFile=-/var/srv/ultus/workloads.env
 ExecStart=/usr/bin/podman run --rm --name hermes \
+  --label io.containers.autoupdate=registry \
   --userns=keep-id -u 1000 \
   --read-only \
   --tmpfs /tmp:rw,mode=1777 --tmpfs /run:rw,mode=1777 \

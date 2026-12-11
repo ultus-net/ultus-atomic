@@ -21,17 +21,6 @@ build:
 lint-image:
     tests/verify-image.sh {{image}}
 
-# Regenerate the third-party package lock from a built image. The temp file
-# keeps a failed run from truncating the tracked lock, and the trap removes it.
-# just has no `$$` escape: the `$` goes to bash unchanged.
-lock:
-    @tmp=manifests/packages-common.lock.tmp; trap 'rm -f "$tmp"' EXIT; build/package-lock.sh {{image}} > "$tmp"; mv "$tmp" manifests/packages-common.lock
-
-# Regenerate the NVIDIA variant's lock from a built variant image. The common
-# recipe and its default header stay unchanged.
-lock-nvidia:
-    @tmp=manifests/packages-nvidia.lock.tmp; trap 'rm -f "$tmp"' EXIT; build/package-lock.sh localhost/ultus-atomic:nvidia packages-nvidia.lock 'just lock-nvidia' > "$tmp"; mv "$tmp" manifests/packages-nvidia.lock
-
 disk:
     sudo tests/vm/make-disk.sh {{image}}
 

@@ -28,7 +28,7 @@ env:
 
 jobs:
   # Exact filter used for the NVIDIA variant gating:
-  # ^(Containerfile\.nvidia$|manifests/packages-nvidia\.txt$|manifests/packages-nvidia\.lock$|manifests/packages-common\.txt$|build/|overlay/|tests/verify-image\.sh$)
+  # ^(Containerfile\.nvidia$|manifests/packages-nvidia\.txt$|manifests/packages-common\.txt$|build/|overlay/|tests/verify-image\.sh$)
   # Push-diff fallback check literal for static tests:
   # if [[ -z "\$before" || "\$before" =~ ^0+$ ]]
   static:
@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           event="${{ github.event_name }}"
-          regex='^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-nvidia\\.lock$|manifests/packages-common\\.txt$|manifests/packages-desktop[.]txt$|build/|overlay/|modules/|tests/verify-image\\.sh$)'
+          regex='^(Containerfile\\.nvidia$|manifests/packages-nvidia\\.txt$|manifests/packages-common\\.txt$|manifests/packages-desktop[.]txt$|build/|overlay/|modules/|tests/verify-image\\.sh$)'
           if [[ "$event" == 'pull_request' ]]; then
             # Diff the PR range against base
             if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" | grep -Eq "$regex"; then
@@ -124,7 +124,7 @@ jobs:
           # server test scripts, the server fixtures and the VM harness the boot
           # step runs. The fixture path is a prefix so a desktop fixture edit
           # does not rebuild the server image.
-          regex='^(Containerfile$|Containerfile\.server$|build/|overlay/|modules/|manifests/packages-(common|desktop|server)[.]txt$|manifests/packages-server[.]lock$|tests/verify-image[.]sh$|tests/test-server-isolation[.]sh$|tests/test-server-env[.]sh$|tests/test-workload-update[.]sh$|tests/fixtures/server-|tests/vm/)'
+          regex='^(Containerfile$|Containerfile\.server$|build/|overlay/|modules/|manifests/packages-(common|desktop|server)[.]txt$|tests/verify-image[.]sh$|tests/test-server-isolation[.]sh$|tests/test-server-env[.]sh$|tests/fixtures/server-|tests/vm/)'
           matched=false
           if [[ "$event" == 'pull_request' ]]; then
             if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" | grep -Eq "$regex"; then
@@ -148,11 +148,11 @@ jobs:
           set -euo pipefail
           event="${{ github.event_name }}"
           # Exact filter used for the shared image gating:
-          # ^(Containerfile$|\.github/workflows/ci\.yml$|build/|overlay/|modules/|manifests/packages-(common|desktop)\.txt$|manifests/packages-common\.lock$|tests/verify-image\.sh$|tests/verify-kernel-signature\.sh$|tests/vm/|\.trivyignore$)
+          # ^(Containerfile$|\.github/workflows/ci\.yml$|build/|overlay/|modules/|manifests/packages-(common|desktop)\.txt$|tests/verify-image\.sh$|tests/verify-kernel-signature\.sh$|tests/vm/|\.trivyignore$)
           # A job-level conditional is used so skipped jobs conclude 'skipped'
           # (treated as success by GitHub for required checks). See the PR for
           # the docs/ci.md note and the workflow-vs-job difference.
-          regex='^(Containerfile$|\.github/workflows/ci\.yml$|build/|overlay/|modules/|manifests/packages-(common|desktop)\.txt$|manifests/packages-common\.lock$|tests/verify-image\.sh$|tests/verify-kernel-signature\.sh$|tests/vm/|\.trivyignore$)'
+          regex='^(Containerfile$|\.github/workflows/ci\.yml$|build/|overlay/|modules/|manifests/packages-(common|desktop)\.txt$|tests/verify-image\.sh$|tests/verify-kernel-signature\.sh$|tests/vm/|\.trivyignore$)'
           matched=false
           if [[ "$event" == 'pull_request' ]]; then
             if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" | grep -Eq "$regex"; then
@@ -384,7 +384,7 @@ jobs:
         run: podman build --layers -f Containerfile.nvidia -t localhost/ultus-atomic:nvidia .
 
       - name: Verify the variant
-        run: tests/verify-image.sh --nvidia localhost/ultus-atomic:nvidia
+        run: tests/verify-image.sh localhost/ultus-atomic:nvidia
 
       - name: Check the variant manifest resolved
         run: |
@@ -426,10 +426,6 @@ jobs:
 
       - name: Verify the server image
         run: tests/verify-image.sh --server localhost/ultus-atomic-server:ci
-
-      - name: Digest update path
-        # Stubbed service manager and registry, real script, already-pulled base.
-        run: bash tests/test-workload-update.sh
 
       - name: Build the server disk with a data disk
         run: |
@@ -565,32 +561,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check NEVRA equality against recorded lock
-        # Fail the publish if any NEVRA differs from the recorded lock. This
-        # runs before any tag push so a mismatch publishes nothing.
-        run: |
-          set -euo pipefail
-          # Load the built image into podman and measure its third-party packages.
-          podman load -i .cache/image.tar
-          # Generate the lock measurement into a temp file so compare-lock can read it.
-          if ! CONTAINER_RUNTIME=podman build/package-lock.sh localhost/ultus-atomic:ci >"$RUNNER_TEMP/measured.lock"; then
-            echo "FAIL the lock measurement failed; the generator or the image is broken" >&2
-            exit 2
-          fi
-          # Compare strictly against the recorded common lock; inspect status so
-          # we keep a measurement-failure distinct from a mismatch.
-          status=0
-          build/compare-lock.sh --strict manifests/packages-common.lock "$RUNNER_TEMP/measured.lock" || status=$?
-          if ((status == 0)); then
-            : # success, continue to push
-          elif ((status == 1)); then
-            echo "FAIL NEVRA mismatch: publish blocked by manifests/packages-common.lock" >&2
-            exit 1
-          else
-            echo "FAIL the strict lock comparison could not read an input (exit ${status})" >&2
-            exit "${status}"
-          fi
 
       - name: Push the commit tag
         id: push
