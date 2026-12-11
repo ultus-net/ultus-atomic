@@ -63,6 +63,7 @@ bash_scripts=(
 )
 posix_scripts=(
   modules/desktop/usr/libexec/ultus-atomic/needs-setup.sh
+  overlay/etc/profile.d/90-no-telemetry.sh
   containers/opencode/healthcheck.sh
 )
 
