@@ -1,0 +1,18 @@
+{
+  "MetricsReportingEnabled": false,
+  "CloudReportingEnabled": false,
+  "UrlKeyedAnonymizedDataCollectionEnabled": false,
+  "SearchSuggestEnabled": false,
+  "SyncDisabled": true,
+  "BrowserSignin": 0,
+  "NetworkPredictionOptions": 2,
+  "DnsOverHttpsMode": "off",
+  "BuiltInDnsClientEnabled": false,
+  "DNSInterceptionChecksEnabled": false,
+  "AlternateErrorPagesEnabled": false,
+  "SpellCheckServiceEnabled": false,
+  "SafeBrowsingSurveysEnabled": false,
+  "UserFeedbackAllowed": false,
+  "PromotionsEnabled": false,
+  "EnableMediaRouter": false
+}

@@ -67,6 +67,7 @@ tests/verify-image.sh --server localhost/ultus-atomic-server:dev
 - [First login](docs/first-login.md)
 - [Desktop](docs/desktop.md)
 - [Applications](docs/applications.md)
+- [Network and privacy](docs/network.md)
 - [Developer and sysadmin tooling](docs/developer-tooling.md)
 - [Testing](docs/testing.md)
 - [Laptop hardware: Dell Pro 14 PC14250](docs/hardware/dell-pro-14-pc14250.md)
