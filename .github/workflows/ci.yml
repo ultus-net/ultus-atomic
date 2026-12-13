@@ -1,13 +1,18 @@
 name: ci
 
 on:
+  # A weekly rebuild picks up a new fedora-bootc:latest base. The scheduled run
+  # promotes on green, and the host's download-only update path pulls latest, so
+  # a fresh base reaches the host with no operator action.
+  schedule:
+    - cron: '0 3 * * 0'
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish this build as sha-<commit>
+        description: Publish this build as sha-<commit>-<YYYYMMDD>-<run_number>
         type: boolean
         default: false
       promote:
@@ -522,7 +527,7 @@ jobs:
   # 127 because the install step ran with no checkout present (#52).
   publish:
     needs: image
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish || inputs.promote)
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.publish || inputs.promote)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ghcr
@@ -562,14 +567,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the commit tag
+      - name: Push the dated tag
         id: push
-        env:
-          SHA_TAG: sha-${{ github.sha }}
         run: |
+          # The commit alone is not a unique tag: a second build of the same
+          # commit, such as a weekly rebuild of an unchanged tree, would move the
+          # first build's tag. The UTC date and the run number keep every build
+          # immutable and still name the commit the build came from.
+          tag="sha-${GITHUB_SHA}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
           podman load -i .cache/image.tar
-          podman tag localhost/ultus-atomic:ci "$IMAGE:$SHA_TAG"
-          podman push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$SHA_TAG"
+          podman tag localhost/ultus-atomic:ci "$IMAGE:$tag"
+          podman push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "digest=$(cat "$RUNNER_TEMP/digest")" >> "$GITHUB_OUTPUT"
 
       - name: Record the pushed digest
@@ -795,7 +804,10 @@ jobs:
   # signature and attestation both verified.
   promote:
     needs: [publish, verify]
-    if: inputs.promote
+    # A weekly scheduled build that clears every gate moves latest by itself, so
+    # the host's download-only update path receives a fresh base with no operator
+    # action. A push and a manual publish keep the explicit promote input.
+    if: github.event_name == 'schedule' || inputs.promote
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: ghcr
