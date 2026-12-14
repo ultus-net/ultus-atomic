@@ -277,6 +277,7 @@ for dir in "${services_dirs[@]}"; do
 done
 fragment_key() { sed -n "s/^$2=//p" "$1"; }
 fragment_fail=0
+declared_pairs=()
 if ((${#fragments[@]} == 0)); then
   echo "FAIL no services.d fragment exists, so ingress and health would name no surface" >&2
   failures=$((failures + 1))
@@ -326,6 +327,7 @@ for fragment in "${fragments[@]}"; do
     echo "FAIL ${file} quiesces ${name}, but no module ships ${name}.service or ${name}.container" >&2
     fragment_fail=1
   fi
+  declared_pairs+=("${listen}:${target}")
 done
 duplicate_ports=$(for fragment in "${fragments[@]}"; do fragment_key "$fragment" listen_port; done |
   sort | uniq -d | tr '\n' ' ')
@@ -333,6 +335,36 @@ if [[ -n ${duplicate_ports// /} ]]; then
   echo "FAIL two fragments share a listen_port: ${duplicate_ports}" >&2
   fragment_fail=1
 fi
+
+# Every loopback publish must have a fragment, because the tailnet only reaches
+# a port ingress mounts. The tailnet listen port is independent of the loopback
+# one, so the shared key is the target. A fragment whose target has no publish
+# serves a dead port, so both directions are checked.
+declared_targets=()
+for pair in "${declared_pairs[@]}"; do
+  declared_targets+=("${pair#*:}")
+done
+published_targets=()
+while IFS= read -r pair; do
+  published_targets+=("${pair#*:}")
+done < <(
+  {
+    grep -rhoE -- '-p 127\.0\.0\.1:[0-9]+:[0-9]+' "$repo_root/modules" || true
+    grep -rhoE '^PublishPort=127\.0\.0\.1:[0-9]+:[0-9]+' "$repo_root/modules" || true
+  } | sed -E 's/.*127\.0\.0\.1:[0-9]+://' | sort -u
+)
+for target in "${published_targets[@]}"; do
+  if [[ " ${declared_targets[*]} " != *" $target "* ]]; then
+    echo "FAIL loopback target ${target} has no fragment, so the tailnet never reaches it" >&2
+    fragment_fail=1
+  fi
+done
+for target in "${declared_targets[@]}"; do
+  if [[ " ${published_targets[*]} " != *" $target "* ]]; then
+    echo "FAIL a fragment targets ${target}, but nothing publishes that loopback port" >&2
+    fragment_fail=1
+  fi
+done
 
 tailnet_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-tailnet.service
 tailnet_script=$repo_root/modules/server/usr/libexec/ultus/ultus-tailnet
