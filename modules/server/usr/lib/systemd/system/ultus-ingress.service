@@ -1,0 +1,17 @@
+[Unit]
+Description=Publish the surfaces the service fragments declare
+RequiresMountsFor=/var/srv
+Wants=network-online.target
+After=var-srv.mount ultus-tailnet.service network-online.target
+Before=ultus-health.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ultus/ultus-ingress
+# No Restart=: systemd refuses it on Type=oneshot. A refused foreign mount keeps
+# the previous table, and `systemctl restart ultus-ingress` retries.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

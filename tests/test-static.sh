@@ -257,17 +257,84 @@ else
   echo "ok   the workload workflow builds and smokes the image and never publishes"
 fi
 
+# One fragment per exposed surface. Ingress, health and backup read these, so a
+# duplicate listen port, an unknown key, a relative health path, or a quiesced
+# service with no unit must fail here instead of at the first boot.
+services_dirs=("$repo_root"/modules/*/usr/share/ultus/services.d)
+fragments=()
+for dir in "${services_dirs[@]}"; do
+  [[ -d $dir ]] || continue
+  for fragment in "$dir"/*.conf; do
+    [[ -f $fragment ]] && fragments+=("$fragment")
+  done
+done
+fragment_key() { sed -n "s/^$2=//p" "$1"; }
+fragment_fail=0
+if ((${#fragments[@]} == 0)); then
+  echo "FAIL no services.d fragment exists, so ingress and health would name no surface" >&2
+  failures=$((failures + 1))
+  fragment_fail=1
+fi
+for fragment in "${fragments[@]}"; do
+  file=${fragment#"$repo_root"/}
+  for key in name listen_port target_port health_path quiesce; do
+    count=$(grep -cE "^${key}=" "$fragment" || true)
+    if ((count > 1)); then
+      echo "FAIL ${file} declares ${key} more than once" >&2
+      fragment_fail=1
+    fi
+  done
+  unknown=$(grep -vE '^[[:space:]]*(#|$)' "$fragment" |
+    grep -vE '^(name|listen_port|target_port|health_path|quiesce)=' || true)
+  if [[ -n $unknown ]]; then
+    echo "FAIL ${file} carries a key the readers ignore:"$'\n'"$unknown" >&2
+    fragment_fail=1
+  fi
+  name=$(fragment_key "$fragment" name)
+  listen=$(fragment_key "$fragment" listen_port)
+  target=$(fragment_key "$fragment" target_port)
+  health=$(fragment_key "$fragment" health_path)
+  quiesce=$(fragment_key "$fragment" quiesce)
+  if [[ -z $name ]]; then
+    echo "FAIL ${file} declares no name, so a failed probe cannot name its unit" >&2
+    fragment_fail=1
+  fi
+  for pair in "listen_port:${listen}" "target_port:${target}"; do
+    key=${pair%%:*} value=${pair#*:}
+    if [[ ! $value =~ ^[0-9]+$ ]] || ((value < 1 || value > 65535)); then
+      echo "FAIL ${file} has no valid ${key} (got: ${value:-nothing})" >&2
+      fragment_fail=1
+    fi
+  done
+  if [[ -n $health && $health != /* ]]; then
+    echo "FAIL ${file} health_path is not absolute (got: ${health})" >&2
+    fragment_fail=1
+  fi
+  if [[ -n $quiesce && $quiesce != true && $quiesce != false ]]; then
+    echo "FAIL ${file} quiesce is neither true nor false (got: ${quiesce})" >&2
+    fragment_fail=1
+  fi
+  if [[ $quiesce == true ]] && ! find "$repo_root/modules" \
+      -name "${name}.service" -o -name "${name}.container" | grep -q .; then
+    echo "FAIL ${file} quiesces ${name}, but no module ships ${name}.service or ${name}.container" >&2
+    fragment_fail=1
+  fi
+done
+duplicate_ports=$(for fragment in "${fragments[@]}"; do fragment_key "$fragment" listen_port; done |
+  sort | uniq -d | tr '\n' ' ')
+if [[ -n ${duplicate_ports// /} ]]; then
+  echo "FAIL two fragments share a listen_port: ${duplicate_ports}" >&2
+  fragment_fail=1
+fi
+
 tailnet_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-tailnet.service
 tailnet_script=$repo_root/modules/server/usr/libexec/ultus/ultus-tailnet
-missing_surfaces=()
-for surface in '--https=443 http://127.0.0.1:4096' \
-               '--https=8443 http://127.0.0.1:9119' \
-               '--https=10000 http://127.0.0.1:8642'; do
-  # The pattern starts with --, so grep needs its own end-of-options marker.
-  grep -qF -- "$surface" "$tailnet_script" || missing_surfaces+=("$surface")
-done
-if ((${#missing_surfaces[@]} > 0)); then
-  echo "FAIL the tailnet script does not publish: ${missing_surfaces[*]}" >&2
+ingress_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-ingress.service
+ingress_script=$repo_root/modules/server/usr/libexec/ultus/ultus-ingress
+if ((fragment_fail)); then
+  failures=$((failures + 1))
+elif grep -qF -- 'tailscale serve ' "$tailnet_script"; then
+  echo "FAIL ultus-tailnet still publishes a surface; the join must be join-only" >&2
   failures=$((failures + 1))
 elif ! grep -qx 'hostname=ultus-server' "$tailnet_script"; then
   echo "FAIL the tailnet script does not join as ultus-server" >&2
@@ -278,8 +345,31 @@ elif ! grep -qF -- '--hostname="$hostname"' "$tailnet_script"; then
 elif ! grep -qF 'RequiresMountsFor=/var/srv' "$tailnet_unit"; then
   echo "FAIL ultus-tailnet.service can run before the data disk is mounted" >&2
   failures=$((failures + 1))
+elif ! grep -qx 'Before=ultus-ingress.service' "$tailnet_unit"; then
+  echo "FAIL ultus-tailnet.service is not ordered before ultus-ingress.service" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'RequiresMountsFor=/var/srv' "$ingress_unit"; then
+  echo "FAIL ultus-ingress.service can publish before the data disk is mounted" >&2
+  failures=$((failures + 1))
+elif ! grep -qx 'RemainAfterExit=yes' "$ingress_unit"; then
+  echo "FAIL ultus-ingress.service is not a one-shot state marker" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'After=var-srv.mount ultus-tailnet.service' "$ingress_unit"; then
+  echo "FAIL ultus-ingress.service can run before the tailnet join" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'tailscale serve status --json' "$ingress_script"; then
+  echo "FAIL ultus-ingress does not read the live serve table" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'tailscale serve reset' "$ingress_script"; then
+  echo "FAIL ultus-ingress never resets a removed fragment" >&2
+  failures=$((failures + 1))
+elif ! check_line=$(grep -n 'tailscale serve status --json' "$ingress_script" | head -1 | cut -d: -f1) ||
+     ! reset_line=$(grep -n 'tailscale serve reset' "$ingress_script" | head -1 | cut -d: -f1) ||
+     ((check_line > reset_line)); then
+  echo "FAIL ultus-ingress resets the serve table before it checks for a hand-added mount" >&2
+  failures=$((failures + 1))
 else
-  echo "ok   the tailnet script publishes three loopback surfaces as ultus-server"
+  echo "ok   the fragments parse, the join is join-only, and ingress publishes them after its foreign-mount check"
 fi
 
 # The backup's whole point is the data disk, and /var/srv is a plain directory on

@@ -1,9 +1,9 @@
 [Unit]
-Description=Join the tailnet and publish the loopback surfaces
+Description=Join the tailnet
 RequiresMountsFor=/var/srv
 Wants=network-online.target
 After=var-srv.mount tailscaled.service network-online.target
-Before=ultus-health.service
+Before=ultus-ingress.service
 
 [Service]
 Type=oneshot

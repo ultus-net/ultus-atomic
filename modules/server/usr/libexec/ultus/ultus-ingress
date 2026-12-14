@@ -1,0 +1,54 @@
+#!/bin/bash
+# Publish every surface the fragments declare, and nothing else.
+#
+# The fragments are the single writer of the serve table: this unit refuses a
+# mount no fragment declares, then resets the table and re-adds one mount per
+# fragment. A removed fragment therefore stops being served.
+set -ouex pipefail
+
+fragment_dir=/usr/share/ultus/services.d
+
+fail() { echo "ultus-ingress: $1" >&2; exit 1; }
+
+mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did not mount"
+[[ -d $fragment_dir ]] || fail "$fragment_dir is missing; no surface would publish"
+
+declare -A target_for=()
+for fragment in "$fragment_dir"/*.conf; do
+  [[ -f $fragment ]] || continue
+  listen= target=
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    key=${line%%=*} value=${line#*=}
+    case $key in
+      name) ;;
+      listen_port) listen=$value ;;
+      target_port) target=$value ;;
+      health_path|quiesce) ;;
+      *) fail "$fragment has a key this reader ignores: $key" ;;
+    esac
+  done <"$fragment"
+  [[ -n $listen && -n $target ]] || fail "$fragment declares no listen_port or target_port"
+  [[ -z ${target_for[$listen]:-} ]] || fail "two fragments share listen_port $listen"
+  target_for[$listen]=$target
+done
+((${#target_for[@]} > 0)) || fail "no fragment declares a surface"
+
+# A hand-added mount would be removed by the reset below, so refuse before the
+# reset and leave the operator's table untouched.
+declared=" ${!target_for[*]} "
+while IFS= read -r hostport; do
+  [[ -n $hostport ]] || continue
+  port=${hostport##*:}
+  case $declared in
+    *" $port "*) ;;
+    *) fail "tailscale serve publishes ${hostport}, which no fragment declares; add a fragment or remove the mount" ;;
+  esac
+done < <(tailscale serve status --json | jq -r '(.Web // {}) | keys[]')
+
+tailscale serve reset
+for listen in "${!target_for[@]}"; do
+  tailscale serve --bg --https="$listen" "http://127.0.0.1:${target_for[$listen]}"
+done
+
+tailscale serve status
