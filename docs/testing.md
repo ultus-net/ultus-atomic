@@ -186,6 +186,7 @@ The server boot test is not a gate on its own; CI runs it inside `image-server`.
 | `ULTUS_REPO:ok` | The one-time `restic init` succeeds, so the backup unit has a repository to write into |
 | `ULTUS_BACKUP:0` | The backup unit exits 0, so a window really wrote a snapshot |
 | `ULTUS_RESTORE:ok` | The snapshot restores a canary file, so the repository holds the tree rather than an empty mount |
+| `ULTUS_SERVICES:ok` | The Quadlet generator built `forgejo.service` and `gitout.service` from the shipped files, and `gitout.timer` and `ultus-ingress.service` are enabled |
 | `ULTUS_SERVICE_PASSWORD:ok` | `service.json` on the data disk carries the operator's `OPENCODE_PASSWORD`, so `serve --service` accepts the documented password instead of a generated one |
 | `ULTUS_SESSION:ok` | The OpenCode server answers on `127.0.0.1:4096/api/session` with that password and creates a session; the guest keeps its id on the data disk |
 | `ULTUS_SESSION_READ:ok` | After the reboot the guest reads that id back and the server returns the session with the `pre-window` title it was created with, so the workload resumes client work |
