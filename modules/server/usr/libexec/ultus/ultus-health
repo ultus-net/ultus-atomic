@@ -1,7 +1,12 @@
 #!/bin/bash
-# Probe each workload's real endpoint and restart a unit that is up but not
+# Probe each service's real endpoint and restart a unit that is up but not
 # answering. A process check alone passes a server that serves nothing.
 set -ouex pipefail
+
+# shellcheck source=lib/fragments.sh
+source /usr/libexec/ultus/lib/fragments.sh
+
+fragment_dir=/usr/share/ultus/services.d
 
 probe() {
   local unit=$1 url=$2 code
@@ -14,6 +19,14 @@ probe() {
   systemctl restart "$unit"
 }
 
-# 401 is healthy for both surfaces: the server is up and asking for credentials.
-probe opencode.service http://127.0.0.1:4096/api/info
-probe hermes.service http://127.0.0.1:8642/health
+# 401 is healthy for every surface here: the server is up and asking for
+# credentials. A fragment without a health_path exposes no probe.
+while IFS= read -r fragment; do
+  fragment_parse "$fragment" || {
+    echo "ultus-health: $fragment_error" >&2
+    exit 1
+  }
+  [[ -n $FRAGMENT_HEALTH_PATH ]] || continue
+  probe "${FRAGMENT_NAME}.service" \
+    "http://127.0.0.1:${FRAGMENT_TARGET_PORT}${FRAGMENT_HEALTH_PATH}"
+done < <(fragment_files "$fragment_dir")

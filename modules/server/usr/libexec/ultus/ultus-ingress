@@ -6,32 +6,24 @@
 # fragment. A removed fragment therefore stops being served.
 set -ouex pipefail
 
+# shellcheck source=lib/fragments.sh
+source /usr/libexec/ultus/lib/fragments.sh
+
 fragment_dir=/usr/share/ultus/services.d
 
 fail() { echo "ultus-ingress: $1" >&2; exit 1; }
 
 mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did not mount"
-[[ -d $fragment_dir ]] || fail "$fragment_dir is missing; no surface would publish"
 
 declare -A target_for=()
-for fragment in "$fragment_dir"/*.conf; do
-  [[ -f $fragment ]] || continue
-  listen= target=
-  while IFS= read -r line || [[ -n $line ]]; do
-    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
-    key=${line%%=*} value=${line#*=}
-    case $key in
-      name) ;;
-      listen_port) listen=$value ;;
-      target_port) target=$value ;;
-      health_path|quiesce) ;;
-      *) fail "$fragment has a key this reader ignores: $key" ;;
-    esac
-  done <"$fragment"
-  [[ -n $listen && -n $target ]] || fail "$fragment declares no listen_port or target_port"
-  [[ -z ${target_for[$listen]:-} ]] || fail "two fragments share listen_port $listen"
-  target_for[$listen]=$target
-done
+while IFS= read -r fragment; do
+  fragment_parse "$fragment" || fail "$fragment_error"
+  [[ -n $FRAGMENT_LISTEN_PORT && -n $FRAGMENT_TARGET_PORT ]] ||
+    fail "$fragment declares no listen_port or target_port"
+  [[ -z ${target_for[$FRAGMENT_LISTEN_PORT]:-} ]] ||
+    fail "two fragments share listen_port $FRAGMENT_LISTEN_PORT"
+  target_for[$FRAGMENT_LISTEN_PORT]=$FRAGMENT_TARGET_PORT
+done < <(fragment_files "$fragment_dir")
 ((${#target_for[@]} > 0)) || fail "no fragment declares a surface"
 
 # A hand-added mount would be removed by the reset below, so refuse before the

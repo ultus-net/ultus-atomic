@@ -56,6 +56,7 @@ bash_scripts=(
   modules/server/usr/libexec/ultus/opencode-service-config
   modules/server/usr/libexec/ultus/ultus-tailnet
   modules/server/usr/libexec/ultus/ultus-ingress
+  modules/server/usr/libexec/ultus/lib/fragments.sh
   modules/server/usr/libexec/ultus/ultus-health
   modules/server/usr/libexec/ultus/ultus-backup
   modules/server/usr/libexec/ultus/ultus-update-window

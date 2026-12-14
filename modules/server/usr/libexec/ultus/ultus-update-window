@@ -6,8 +6,12 @@
 # mid-write.
 set -ouex pipefail
 
+# shellcheck source=lib/fragments.sh
+source /usr/libexec/ultus/lib/fragments.sh
+
 state=/var/lib/ultus
 staged_since=$state/staged-since
+fragment_dir=/usr/share/ultus/services.d
 
 log() { echo "ultus-update-window: $1" | systemd-cat -t ultus-update-window; }
 
@@ -34,13 +38,34 @@ if ((age >= 14)); then
   log "the staged deployment waited ${age} days; applying and rebooting anyway"
 fi
 
-systemctl stop opencode.service hermes.service
+# Drain every service a fragment marks quiesce=true, the same set a backup
+# stops, so a turn is not cut mid-write. The fragments name the units, so this
+# script does not.
+declare -A quiesced=()
+while IFS= read -r fragment; do
+  fragment_parse "$fragment" || {
+    log "$fragment_error"
+    exit 1
+  }
+  [[ $FRAGMENT_QUIESCE == true ]] || continue
+  [[ -n $FRAGMENT_NAME ]] || {
+    log "$fragment quiesces no unit"
+    exit 1
+  }
+  quiesced["${FRAGMENT_NAME}.service"]=1
+done < <(fragment_files "$fragment_dir")
+units=("${!quiesced[@]}")
+if ((${#units[@]} > 0)); then
+  systemctl stop "${units[@]}"
+fi
 
 rc=0
 bootc upgrade --from-downloaded --apply || rc=$?
 if ((rc != 0)); then
-  log "the apply failed with status ${rc}; restarting the workloads and not rebooting"
-  systemctl start opencode.service hermes.service || true
+  log "the apply failed with status ${rc}; restarting the drained services and not rebooting"
+  if ((${#units[@]} > 0)); then
+    systemctl start "${units[@]}" || true
+  fi
   exit "$rc"
 fi
 

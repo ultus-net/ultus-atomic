@@ -463,10 +463,15 @@ fi
 # the OS disk when the mount fails. A backup of that stores an empty tree that
 # restores as a wiped box, so the unit must refuse it. The credentials stay out
 # of systemd's unit environment: `systemctl show` publishes that to any user.
+# Quiesce, probing and draining all read the same fragments, so no central unit
+# names a service.
 server_units=$repo_root/modules/server/usr/lib/systemd/system
 backup_unit=$server_units/ultus-backup.service
 backup_script=$repo_root/modules/server/usr/libexec/ultus/ultus-backup
+health_script=$repo_root/modules/server/usr/libexec/ultus/ultus-health
+prepare_script=$repo_root/modules/server/usr/libexec/ultus/ultus-data-prepare
 window_script=$repo_root/modules/server/usr/libexec/ultus/ultus-update-window
+fragments_lib=$repo_root/modules/server/usr/libexec/ultus/lib/fragments.sh
 dropin=$server_units/bootc-fetch-apply-updates.service.d/download-only.conf
 if ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$backup_unit"; then
   echo "FAIL ultus-backup.service would back up an unmounted /var/srv" >&2
@@ -477,8 +482,30 @@ elif grep -qE '^EnvironmentFile=' "$backup_unit" "$server_units/ultus-backup-for
 elif ! grep -qF -- '--keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune' "$backup_script"; then
   echo "FAIL ultus-backup does not apply the operator's retention policy" >&2
   failures=$((failures + 1))
-elif ! grep -qE '^ExecStopPost=-?/usr/bin/systemctl start opencode\.service hermes\.service$' "$backup_unit"; then
-  echo "FAIL ultus-backup.service does not restart the workloads after a failed or finished backup" >&2
+elif grep -qE '^Exec(StartPre|StopPost)=' "$backup_unit"; then
+  echo "FAIL ultus-backup.service names a service instead of reading the quiesce fragments" >&2
+  failures=$((failures + 1))
+elif [[ ! -f $fragments_lib ]]; then
+  echo "FAIL the shared fragment reader is missing, so each unit would parse the format itself" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'lib/fragments.sh' "$backup_script" ||
+     ! grep -qF 'trap restore EXIT' "$backup_script" ||
+     ! grep -qF '/var/srv/forgejo' "$backup_script" ||
+     ! grep -qF '/var/srv/gitout' "$backup_script"; then
+  echo "FAIL ultus-backup does not quiesce from the fragments, restore on every exit path, or cover the service trees" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'lib/fragments.sh' "$health_script" ||
+     grep -qE 'opencode|hermes' "$health_script"; then
+  echo "FAIL ultus-health does not probe the surfaces the fragments declare" >&2
+  failures=$((failures + 1))
+elif grep -qE 'opencode|hermes' "$window_script" ||
+     ! grep -qF 'lib/fragments.sh' "$window_script"; then
+  echo "FAIL the update window names a service instead of draining the quiesced fragments" >&2
+  failures=$((failures + 1))
+elif ! grep -qF '/var/srv/forgejo' "$prepare_script" ||
+     ! grep -qF '/var/srv/gitout' "$prepare_script" ||
+     ! grep -qF -- '-o services -g services' "$prepare_script"; then
+  echo "FAIL ultus-data-prepare does not create the service trees owned by services" >&2
   failures=$((failures + 1))
 elif ! grep -qx 'Environment=RESTIC_CACHE_DIR=/var/lib/ultus/restic-cache' "$backup_unit" ||
      ! grep -qx 'Environment=RESTIC_CACHE_DIR=/var/lib/ultus/restic-cache' "$server_units/ultus-backup-forget.service"; then
@@ -491,11 +518,8 @@ elif ! grep -qF 'bootc upgrade --download-only --quiet' "$dropin" ||
 elif ! grep -qF 'bootc upgrade --from-downloaded --apply' "$window_script"; then
   echo "FAIL the window does not apply the staged deployment" >&2
   failures=$((failures + 1))
-elif ! grep -qF 'systemctl start opencode.service hermes.service' "$window_script"; then
-  echo "FAIL the window does not restart the workloads when the apply fails" >&2
-  failures=$((failures + 1))
 else
-  echo "ok   the backup refuses an unmounted disk, restarts the workloads, and the window applies only a staged deployment"
+  echo "ok   the backup, health and window units read the fragments and the prepare unit owns the service trees"
 fi
 
 # The NVIDIA variant installs a second manifest (#72). The shared image reads
