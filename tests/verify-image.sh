@@ -568,21 +568,40 @@ if ((server)); then
   ' || { echo "FAIL the server image lacks the agents user, ranges, or linger flag" >&2; exit 1; }
 
   # Every unit this part ships must be installed and enabled. A unit disabled by
-  # a preset is a server that boots without its role.
+  # a preset is a server that boots without its role. A Quadlet-generated unit
+  # cannot be enabled here, so its file is asserted below instead.
   server_units='ultus-data-prepare.service ultus-network.service ultus-tailnet.service
+    ultus-ingress.service
     opencode-env.service hermes-env.service opencode.service hermes.service
     ultus-health.timer ultus-backup.timer ultus-backup-forget.timer
-    ultus-update-window.timer'
+    ultus-update-window.timer gitout.timer'
   for unit in $server_units; do
     "$runtime" run --rm "$image" systemctl is-enabled "$unit" | grep -qx enabled \
       || { echo "FAIL ${unit} is not enabled in the server image" >&2; exit 1; }
   done
   echo "ok   every server unit is enabled"
 
+  # The service stack writes as uid 1001 in the rootful store, so the account
+  # carries that id and no subordinate range. The Quadlets and fragments are the
+  # files the generator and the central units read.
+  "$runtime" run --rm "$image" bash -lc '
+    getent passwd services | grep -q ":1001:1001:" &&
+    ! grep -q "^services:" /etc/subuid &&
+    test -f /usr/share/containers/systemd/forgejo.container &&
+    test -f /usr/share/containers/systemd/gitout.container &&
+    test -f /usr/share/ultus/services.d/forgejo.conf &&
+    test -f /usr/share/ultus/services.d/opencode-api.conf &&
+    test -x /usr/libexec/ultus/forgejo-config &&
+    test -f /usr/libexec/ultus/lib/fragments.sh &&
+    grep -qx "ExecStart=/usr/bin/podman auto-update --rollback" \
+      /usr/lib/systemd/system/podman-auto-update.service.d/rollback.conf
+  ' || { echo "FAIL the server image lacks the services account or the service stack files" >&2; exit 1; }
+  echo "ok   the service stack, its account and its fragments are installed"
+
   "$runtime" run --rm "$image" bash -lc \
     'systemd-analyze verify /usr/lib/systemd/system/ultus-*.service \
        /usr/lib/systemd/system/ultus-*.timer /usr/lib/systemd/system/opencode.service \
-       /usr/lib/systemd/system/hermes.service' \
+       /usr/lib/systemd/system/hermes.service /usr/lib/systemd/system/gitout.timer' \
     || { echo "FAIL a server unit does not pass systemd-analyze verify" >&2; exit 1; }
   echo "ok   every server unit passes systemd-analyze verify"
 

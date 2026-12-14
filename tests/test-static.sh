@@ -124,6 +124,13 @@ elif ! grep -qF -- '-K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0' "$server_hook"; then
 elif ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$prepare_unit"; then
   echo "FAIL ultus-data-prepare.service does not refuse an unmounted /var/srv" >&2
   failures=$((failures + 1))
+elif ! grep -qF 'gitout.timer' "$repo_root/tests/verify-image.sh" ||
+     ! grep -qF 'getent passwd services' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh does not assert the services account or the service timers" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'ULTUS_SERVICES:ok' "$repo_root/tests/vm/boot-smoke-server.sh"; then
+  echo "FAIL the server boot test does not prove the Quadlet generator produced the service units" >&2
+  failures=$((failures + 1))
 else
   echo "ok   the server hook creates agents with a range and linger, and the prepare unit refuses an unmounted disk"
 fi
