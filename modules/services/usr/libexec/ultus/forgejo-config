@@ -1,0 +1,83 @@
+#!/bin/bash
+# Render Forgejo's app.ini from the root-only secrets file.
+#
+# The image reads /data/gitea/conf/app.ini and merges no secrets from its
+# environment, so this helper is the one writer of the config. systemd publishes
+# a unit's environment to `systemctl show`, and the secrets stay out of it.
+set -ouex pipefail
+
+data=/var/srv/forgejo
+secrets=$data/secrets.env
+conf=$data/gitea/conf/app.ini
+
+fail() { echo "forgejo-config: $1" >&2; exit 1; }
+
+mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did not mount"
+[[ -r $secrets ]] || fail "cannot read $secrets"
+
+file_mode=$(stat -c '%a %U' "$secrets")
+[[ $file_mode == '600 root' ]] || fail "$secrets must be mode 0600 owned by root, got $file_mode"
+
+root_url= secret_key= internal_token= jwt_secret=
+while IFS= read -r line || [[ -n $line ]]; do
+  [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+  key=${line%%=*} value=${line#*=}
+  # app.ini reads # and ; as a comment start, so such a value would render a
+  # different configuration than the file appears to state.
+  [[ $value != *'#'* && $value != *';'* ]] ||
+    fail "$key must not contain # or ; because app.ini reads them as comments"
+  case $key in
+    FORGEJO_ROOT_URL) root_url=$value ;;
+    FORGEJO_SECRET_KEY) secret_key=$value ;;
+    FORGEJO_INTERNAL_TOKEN) internal_token=$value ;;
+    FORGEJO_JWT_SECRET) jwt_secret=$value ;;
+    *) fail "$key is not a key this renderer publishes" ;;
+  esac
+done <"$secrets"
+
+: "${root_url:?$secrets must set FORGEJO_ROOT_URL}"
+: "${secret_key:?$secrets must set FORGEJO_SECRET_KEY}"
+: "${internal_token:?$secrets must set FORGEJO_INTERNAL_TOKEN}"
+: "${jwt_secret:?$secrets must set FORGEJO_JWT_SECRET}"
+
+install -d -m 0700 -o 1001 -g 1001 "$data/gitea/conf"
+umask 077
+tmp=$(mktemp "$data/gitea/conf/.app.ini.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<EOF
+APP_NAME = Forgejo
+RUN_MODE = prod
+
+[server]
+PROTOCOL = http
+HTTP_ADDR = 0.0.0.0
+HTTP_PORT = 3000
+ROOT_URL = $root_url
+DISABLE_SSH = true
+LFS_START_SERVER = true
+APP_DATA_PATH = /data/gitea
+
+[database]
+DB_TYPE = sqlite3
+PATH = /data/gitea/gitea.db
+
+[security]
+INSTALL_LOCK = true
+SECRET_KEY = $secret_key
+INTERNAL_TOKEN = $internal_token
+
+[oauth2]
+JWT_SECRET = $jwt_secret
+
+[service]
+DISABLE_REGISTRATION = true
+REQUIRE_SIGNIN_VIEW = true
+
+[log]
+MODE = console
+EOF
+
+chmod 0600 "$tmp"
+chown 1001:1001 "$tmp"
+mv -f "$tmp" "$conf"
+trap - EXIT

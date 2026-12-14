@@ -1,0 +1,21 @@
+[Unit]
+Description=Back up GitHub starred repositories
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/srv
+# Podman creates a directory at a missing bind source, so a missing config must
+# skip the unit rather than mount a directory over the config path.
+ConditionPathExists=/var/srv/gitout/config.toml
+
+[Container]
+Image=docker.io/jakewharton/gitout:latest
+ContainerName=gitout
+Volume=/var/srv/gitout/repos:/data:Z
+Volume=/var/srv/gitout/config.toml:/config/config.toml:ro,Z
+Environment=PUID=1001
+Environment=PGID=1001
+AutoUpdate=registry
+
+[Service]
+# One sync then exit. No RemainAfterExit=, so the timer can start it again.
+Type=oneshot
