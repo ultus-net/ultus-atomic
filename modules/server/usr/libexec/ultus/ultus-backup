@@ -56,7 +56,7 @@ fi
 # one on every exit path.
 declare -A quiesced=()
 while IFS= read -r fragment; do
-  fragment_parse "$fragment" || fail "$fragment_error"
+  fragment_parse "$fragment" || fail "cannot parse $fragment"
   [[ $FRAGMENT_QUIESCE == true ]] || continue
   [[ -n $FRAGMENT_NAME ]] || fail "$fragment quiesces no unit"
   quiesced["${FRAGMENT_NAME}.service"]=1

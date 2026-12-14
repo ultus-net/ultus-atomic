@@ -44,7 +44,7 @@ fi
 declare -A quiesced=()
 while IFS= read -r fragment; do
   fragment_parse "$fragment" || {
-    log "$fragment_error"
+    log "cannot parse $fragment"
     exit 1
   }
   [[ $FRAGMENT_QUIESCE == true ]] || continue

@@ -18,7 +18,10 @@ mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did 
 file_mode=$(stat -c '%a %U' "$secrets")
 [[ $file_mode == '600 root' ]] || fail "$secrets must be mode 0600 owned by root, got $file_mode"
 
-root_url= secret_key= internal_token= jwt_secret=
+root_url=''
+secret_key=''
+internal_token=''
+jwt_secret=''
 while IFS= read -r line || [[ -n $line ]]; do
   [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
   key=${line%%=*} value=${line#*=}

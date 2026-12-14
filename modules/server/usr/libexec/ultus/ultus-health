@@ -22,10 +22,7 @@ probe() {
 # 401 is healthy for every surface here: the server is up and asking for
 # credentials. A fragment without a health_path exposes no probe.
 while IFS= read -r fragment; do
-  fragment_parse "$fragment" || {
-    echo "ultus-health: $fragment_error" >&2
-    exit 1
-  }
+  fragment_parse "$fragment" || exit 1
   [[ -n $FRAGMENT_HEALTH_PATH ]] || continue
   probe "${FRAGMENT_NAME}.service" \
     "http://127.0.0.1:${FRAGMENT_TARGET_PORT}${FRAGMENT_HEALTH_PATH}"

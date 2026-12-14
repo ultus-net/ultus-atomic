@@ -17,7 +17,7 @@ mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did 
 
 declare -A target_for=()
 while IFS= read -r fragment; do
-  fragment_parse "$fragment" || fail "$fragment_error"
+  fragment_parse "$fragment" || fail "cannot parse $fragment"
   [[ -n $FRAGMENT_LISTEN_PORT && -n $FRAGMENT_TARGET_PORT ]] ||
     fail "$fragment declares no listen_port or target_port"
   [[ -z ${target_for[$FRAGMENT_LISTEN_PORT]:-} ]] ||
