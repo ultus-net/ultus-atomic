@@ -6,9 +6,11 @@ set -ouex pipefail
 
 # The containers write as uid 1001 inside the rootful store, so the host account
 # that owns /var/srv/forgejo and /var/srv/gitout carries the same id. No
-# subordinate range: the Quadlets run rootful, not rootless.
+# subordinate range: the Quadlets run rootful, not rootless. login.defs would
+# allocate one anyway, and a stray range invites a rootless run of this account.
 groupadd -g 1001 services
 useradd -u 1001 -g services -M -d /var/lib/services -s /sbin/nologin \
+  -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 \
   -c "ultus service stack" services
 
 # A Quadlet-generated unit cannot be enabled; the generator applies its

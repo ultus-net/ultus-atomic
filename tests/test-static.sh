@@ -610,6 +610,9 @@ if [[ ! -f $services_hook ]]; then
 elif ! grep -qF 'useradd -u 1001 -g services' "$services_hook"; then
   echo "FAIL the services hook does not create the services user with uid 1001" >&2
   services_hook_fail=1
+elif ! grep -qF -- '-K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0' "$services_hook"; then
+  echo "FAIL the services hook gives services a subordinate range it never uses" >&2
+  services_hook_fail=1
 fi
 for unit in gitout.timer ultus-ingress.service podman-auto-update.timer; do
   if ! grep -qF "$unit" "$services_hook"; then
