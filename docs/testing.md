@@ -97,7 +97,7 @@ The install leaves no encrypted root on either machine, by policy (#54). The dis
 
 ### Install
 
-The image must exist under the reference the install records. `:latest` moves only on a manual promotion (`docs/ci.md`), so set `ref` to the promoted tag, or to the `sha-<commit>` tag before the first promotion, and pass that same reference as `--target-imgref` so day-2 updates follow it. Until #153 publishes the server package, the first server install uses the side-load path in [Install](install.md#an-unpublished-image-side-load), which writes that same reference as the future update target.
+The image must exist under the reference the install records. `:latest` moves on a manual promotion or a green weekly scheduled build (`docs/ci.md`), so set `ref` to the promoted tag, or to a dated `sha-<commit>-<YYYYMMDD>-<run_number>` tag before the first promotion, and pass that same reference as `--target-imgref` so day-2 updates follow it. Until #153 publishes the server package, the first server install uses the side-load path in [Install](install.md#an-unpublished-image-side-load), which writes that same reference as the future update target.
 
 ```bash
 ref=ghcr.io/ultus-net/ultus-atomic:latest

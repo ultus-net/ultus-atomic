@@ -1699,11 +1699,29 @@ elif [[ $(grep -cF -- '- name: Verify the signature' <<<"$verify_block") -ne 1 ]
   failures=$((failures + 1))
 elif [[ -z $promote_block ]] ||
      ! grep -qF 'needs: [publish, verify]' <<<"$promote_block" ||
-     ! grep -qF 'if: inputs.promote' <<<"$promote_block"; then
-  echo "FAIL promotion is missing, or it can run before verification passes" >&2
+     ! grep -qF "if: github.event_name == 'schedule' || inputs.promote" <<<"$promote_block"; then
+  echo "FAIL promotion is missing, does not run on a green scheduled build, or can run before verification passes" >&2
   failures=$((failures + 1))
 else
   echo "ok   verification has its own job bound and promotion waits for it"
+fi
+
+# The host image updates by pulling latest, so the weekly rebuild has to publish
+# and promote with no operator action. A tag that names only the commit moves
+# when an unchanged tree rebuilds, so every build carries the UTC date and the
+# run number as well.
+if ! grep -qF "cron: '0 3 * * 0'" "$workflow"; then
+  echo "FAIL ci.yml has no weekly schedule, so no fresh base reaches the host by itself" >&2
+  failures=$((failures + 1))
+elif ! grep -qF "github.event_name == 'schedule'" <<<"$publish_block"; then
+  echo "FAIL the publish job does not run for a scheduled build, so a weekly rebuild is never published" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'tag="sha-${GITHUB_SHA}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"' <<<"$publish_block" ||
+     ! grep -qF 'podman push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$tag"' <<<"$publish_block"; then
+  echo "FAIL ci.yml does not tag each build with its commit, UTC date, and run number" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the weekly schedule publishes an immutable dated tag and promotes on green"
 fi
 
 # Provenance is a claim about the build, and the SBOM attestation is a claim
@@ -1712,7 +1730,7 @@ fi
 # that shipped. Verification reads the registry copy and pins the signer, so an
 # attestation from another workflow or repository cannot satisfy it (#5).
 attest_line=$(grep -nF '      - name: Attest build provenance' <<<"$publish_block" | head -1 | cut -d: -f1)
-push_line=$(grep -nF '      - name: Push the commit tag' <<<"$publish_block" | head -1 | cut -d: -f1)
+push_line=$(grep -nF '      - name: Push the dated tag' <<<"$publish_block" | head -1 | cut -d: -f1)
 if [[ -z $attest_line || -z $push_line || $attest_line -le $push_line ]]; then
   echo "FAIL ci.yml attests provenance before it has pushed a digest to attest" >&2
   failures=$((failures + 1))
