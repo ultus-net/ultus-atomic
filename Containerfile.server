@@ -9,6 +9,7 @@ COPY build /build
 COPY manifests /manifests
 COPY overlay /overlay
 COPY modules/server /modules/server
+COPY modules/services /modules/services
 
 # The base floats on the latest tag. tests/test-static.sh asserts the repository
 # and tag. DL3007 asks for a release pin; that is the pin this design rejects.

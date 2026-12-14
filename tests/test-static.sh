@@ -372,6 +372,93 @@ else
   echo "ok   the fragments parse, the join is join-only, and ingress publishes them after its foreign-mount check"
 fi
 
+# Both services are Quadlets, so the definition is image-baked and a service
+# change is a host rebuild. A digest pin, a credentials file in the unit
+# environment, or a publish on a wired interface is a design violation, not a
+# style nit. forgejo-config is the one writer of app.ini, so its mode and
+# ownership checks are pinned here too.
+services_systemd=$repo_root/modules/services/usr/share/containers/systemd
+forgejo_quadlet=$services_systemd/forgejo.container
+gitout_quadlet=$services_systemd/gitout.container
+gitout_timer=$repo_root/modules/services/usr/lib/systemd/system/gitout.timer
+forgejo_config=$repo_root/modules/services/usr/libexec/ultus/forgejo-config
+quadlet_fail=0
+for quadlet in "$forgejo_quadlet" "$gitout_quadlet"; do
+  file=${quadlet#"$repo_root"/}
+  if [[ ! -f $quadlet ]]; then
+    echo "FAIL ${file} is missing" >&2
+    quadlet_fail=1
+    continue
+  fi
+  for key in 'AutoUpdate=registry' 'RequiresMountsFor=/var/srv'; do
+    if ! grep -qxF "$key" "$quadlet"; then
+      echo "FAIL ${file} does not set ${key}" >&2
+      quadlet_fail=1
+    fi
+  done
+  if grep -qE '^EnvironmentFile=' "$quadlet"; then
+    echo "FAIL ${file} puts a credentials file in systemd's unit environment" >&2
+    quadlet_fail=1
+  fi
+  if grep -qE '^Image=.*@sha256' "$quadlet"; then
+    echo "FAIL ${file} pins an image digest" >&2
+    quadlet_fail=1
+  fi
+  if grep -E '^PublishPort=' "$quadlet" | grep -qvE '^PublishPort=127\.0\.0\.1:'; then
+    echo "FAIL ${file} publishes a surface on a wired interface" >&2
+    quadlet_fail=1
+  fi
+done
+for pair in 'Image=codeberg.org/forgejo/forgejo:17' \
+            'PublishPort=127.0.0.1:3000:3000' \
+            'Volume=/var/srv/forgejo:/data:Z' \
+            'Environment=USER_UID=1001' \
+            'Environment=USER_GID=1001' \
+            'ExecStartPre=/usr/libexec/ultus/forgejo-config'; do
+  if ! grep -qxF "$pair" "$forgejo_quadlet" 2>/dev/null; then
+    echo "FAIL forgejo.container does not carry: ${pair}" >&2
+    quadlet_fail=1
+  fi
+done
+for pair in 'Image=docker.io/jakewharton/gitout:latest' \
+            'Volume=/var/srv/gitout/repos:/data:Z' \
+            'Volume=/var/srv/gitout/config.toml:/config/config.toml:ro,Z' \
+            'Environment=PUID=1001' \
+            'Environment=PGID=1001' \
+            'ConditionPathExists=/var/srv/gitout/config.toml' \
+            'Type=oneshot'; do
+  if ! grep -qxF "$pair" "$gitout_quadlet" 2>/dev/null; then
+    echo "FAIL gitout.container does not carry: ${pair}" >&2
+    quadlet_fail=1
+  fi
+done
+if grep -qF '[Install]' "$gitout_quadlet" 2>/dev/null; then
+  echo "FAIL gitout.container installs itself, so boot would run the sync" >&2
+  quadlet_fail=1
+fi
+for pair in 'OnCalendar=daily' 'Persistent=true' 'WantedBy=timers.target'; do
+  if ! grep -qxF "$pair" "$gitout_timer" 2>/dev/null; then
+    echo "FAIL gitout.timer does not carry: ${pair}" >&2
+    quadlet_fail=1
+  fi
+done
+if [[ ! -f $forgejo_config ]]; then
+  echo "FAIL forgejo-config is missing, so Forgejo would start with no app.ini" >&2
+  quadlet_fail=1
+elif ! grep -qF "stat -c '%a %U'" "$forgejo_config" ||
+     ! grep -qF 'must not contain # or ;' "$forgejo_config" ||
+     ! grep -qxF 'chmod 0600 "$tmp"' "$forgejo_config" ||
+     ! grep -qxF 'chown 1001:1001 "$tmp"' "$forgejo_config" ||
+     ! grep -qF 'gitea/conf/app.ini' "$forgejo_config"; then
+  echo "FAIL forgejo-config does not fail closed on the secrets file mode, a comment character, or the rendered file's owner" >&2
+  quadlet_fail=1
+fi
+if ((quadlet_fail)); then
+  failures=$((failures + 1))
+else
+  echo "ok   both Quadlets float, publish only on loopback, and forgejo-config fails closed"
+fi
+
 # The backup's whole point is the data disk, and /var/srv is a plain directory on
 # the OS disk when the mount fails. A backup of that stores an empty tree that
 # restores as a wiped box, so the unit must refuse it. The credentials stay out
@@ -455,7 +542,7 @@ else
   echo "ok   the NVIDIA variant names its own manifest and the shared image does not"
 fi
 
-# Each host copies one module tree by name, so a host cannot inherit another
+# Each host copies its module trees by name, so a host cannot inherit another
 # host's module. build/common.sh copies whatever /ctx/modules/* it finds, so a
 # COPY that drifts silently ships the wrong role.
 ctx_trees=$(grep -oE '^COPY (build|manifests|overlay) ' "$repo_root/Containerfile")
@@ -466,18 +553,56 @@ for cf in "$repo_root"/Containerfile*; do
   mapfile -t module_copies < <(grep -E '^COPY modules([ /]|$)' "$cf" || true)
   case $name in
     Containerfile|Containerfile.nvidia) expected='COPY modules/desktop /modules/desktop' ;;
-    Containerfile.server) expected='COPY modules/server /modules/server' ;;
+    Containerfile.server) expected='COPY modules/server /modules/server COPY modules/services /modules/services' ;;
     *) expected= ;;
   esac
+  copies=$(printf '%s ' "${module_copies[@]:-}")
   if [[ $trees != "$ctx_trees" ]]; then
     echo "FAIL ${name} exposes different build-context trees than Containerfile" >&2
     failures=$((failures + 1))
-  elif ((${#module_copies[@]} != 1)) || [[ ${module_copies[0]:-} != "$expected" ]]; then
-    echo "FAIL ${name} must contain exactly one module copy: ${expected}" >&2
+  elif [[ ${copies% } != "$expected" ]]; then
+    echo "FAIL ${name} must contain exactly these module copies: ${expected}" >&2
     failures=$((failures + 1))
   fi
 done
-echo "ok   every Containerfile copies one module tree by name"
+echo "ok   every Containerfile copies its module trees by name"
+
+# The service stack owns its account and its enablement. A hook that creates the
+# wrong uid leaves every service directory owned by nobody, and an unenabled
+# unit never runs.
+services_hook=$repo_root/modules/services/usr/libexec/ultus-atomic/build.d/60-services.sh
+services_dropin=$repo_root/modules/services/usr/lib/systemd/system/podman-auto-update.service.d/rollback.conf
+services_hook_fail=0
+if [[ ! -f $services_hook ]]; then
+  echo "FAIL ${services_hook#"$repo_root"/} is missing, so the services user is never created" >&2
+  services_hook_fail=1
+elif ! grep -qF 'useradd -u 1001 -g services' "$services_hook"; then
+  echo "FAIL the services hook does not create the services user with uid 1001" >&2
+  services_hook_fail=1
+fi
+for unit in gitout.timer ultus-ingress.service podman-auto-update.timer; do
+  if ! grep -qF "$unit" "$services_hook"; then
+    echo "FAIL the services hook never enables ${unit}" >&2
+    services_hook_fail=1
+  fi
+done
+if ! grep -qF '[[ -f /usr/share/containers/systemd/$quadlet ]]' "$services_hook" 2>/dev/null; then
+  echo "FAIL the services hook does not assert that a shipped Quadlet exists" >&2
+  services_hook_fail=1
+fi
+if [[ ! -f $services_dropin ]]; then
+  echo "FAIL the podman-auto-update rollback drop-in is missing" >&2
+  services_hook_fail=1
+elif ! grep -qx 'ExecStart=' "$services_dropin" ||
+     ! grep -qxF 'ExecStart=/usr/bin/podman auto-update --rollback' "$services_dropin"; then
+  echo "FAIL the rollback drop-in does not replace the stock command with --rollback" >&2
+  services_hook_fail=1
+fi
+if ((services_hook_fail)); then
+  failures=$((failures + 1))
+else
+  echo "ok   the services hook creates the account, enables the units and asserts the Quadlets"
+fi
 
 # The two helpers the variant path adds are decision functions, so exercise
 # them here: a matching devel must pass, a mismatched or absent one must fail
