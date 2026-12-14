@@ -493,8 +493,9 @@ elif ! grep -qF "stat -c '%a %U'" "$forgejo_config" ||
      ! grep -qF 'must not contain # or ;' "$forgejo_config" ||
      ! grep -qxF 'chmod 0600 "$tmp"' "$forgejo_config" ||
      ! grep -qxF 'chown 1001:1001 "$tmp"' "$forgejo_config" ||
+     ! grep -qF 'install -d -m 0755 -o 1001 -g 1001 "$data/gitea"' "$forgejo_config" ||
      ! grep -qF 'gitea/conf/app.ini' "$forgejo_config"; then
-  echo "FAIL forgejo-config does not fail closed on the secrets file mode, a comment character, or the rendered file's owner" >&2
+  echo "FAIL forgejo-config does not fail closed, own the tree Forgejo writes, or render the app.ini path" >&2
   quadlet_fail=1
 fi
 if ((quadlet_fail)); then

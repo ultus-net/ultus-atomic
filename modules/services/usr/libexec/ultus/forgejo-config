@@ -43,6 +43,11 @@ done <"$secrets"
 : "${internal_token:?$secrets must set FORGEJO_INTERNAL_TOKEN}"
 : "${jwt_secret:?$secrets must set FORGEJO_JWT_SECRET}"
 
+# Forgejo runs as 1001 and writes the database and logs under /data/gitea, so
+# the renderer owns that tree too. The image's entrypoint creates the same
+# directories as root and never chowns them.
+install -d -m 0755 -o 1001 -g 1001 "$data/gitea"
+install -d -m 0755 -o 1001 -g 1001 "$data/gitea/log"
 install -d -m 0700 -o 1001 -g 1001 "$data/gitea/conf"
 umask 077
 tmp=$(mktemp "$data/gitea/conf/.app.ini.XXXXXX")
