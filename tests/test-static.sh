@@ -407,6 +407,9 @@ elif ! check_line=$(grep -n 'tailscale serve status --json' "$ingress_script" | 
      ((check_line > reset_line)); then
   echo "FAIL ultus-ingress resets the serve table before it checks for a hand-added mount" >&2
   failures=$((failures + 1))
+elif ! grep -qF 'http://127.0.0.1:${target_for[$listen]}' "$ingress_script"; then
+  echo "FAIL ultus-ingress can render a target on a wired interface" >&2
+  failures=$((failures + 1))
 else
   echo "ok   the fragments parse, the join is join-only, and ingress publishes them after its foreign-mount check"
 fi
@@ -544,8 +547,10 @@ elif ! grep -qF 'lib/fragments.sh' "$health_script" ||
   echo "FAIL ultus-health does not probe the surfaces the fragments declare" >&2
   failures=$((failures + 1))
 elif grep -qE 'opencode|hermes' "$window_script" ||
-     ! grep -qF 'lib/fragments.sh' "$window_script"; then
-  echo "FAIL the update window names a service instead of draining the quiesced fragments" >&2
+     ! grep -qF 'lib/fragments.sh' "$window_script" ||
+     ! grep -qF 'systemctl stop "${units[@]}"' "$window_script" ||
+     ! grep -qF 'systemctl start "${units[@]}"' "$window_script"; then
+  echo "FAIL the update window names a service instead of draining and restarting the quiesced fragments" >&2
   failures=$((failures + 1))
 elif ! grep -qF '/var/srv/forgejo' "$prepare_script" ||
      ! grep -qF '/var/srv/gitout' "$prepare_script" ||
