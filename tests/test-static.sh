@@ -403,6 +403,10 @@ for quadlet in "$forgejo_quadlet" "$gitout_quadlet"; do
       quadlet_fail=1
     fi
   done
+  if ! grep -qF 'ultus-data-prepare.service' "$quadlet"; then
+    echo "FAIL ${file} can start before ultus-data-prepare.service creates its tree" >&2
+    quadlet_fail=1
+  fi
   if grep -qE '^EnvironmentFile=' "$quadlet"; then
     echo "FAIL ${file} puts a credentials file in systemd's unit environment" >&2
     quadlet_fail=1
@@ -421,6 +425,7 @@ for pair in 'Image=codeberg.org/forgejo/forgejo:17' \
             'Volume=/var/srv/forgejo:/data:Z' \
             'Environment=USER_UID=1001' \
             'Environment=USER_GID=1001' \
+            'ConditionPathExists=/var/srv/forgejo/secrets.env' \
             'ExecStartPre=/usr/libexec/ultus/forgejo-config'; do
   if ! grep -qxF "$pair" "$forgejo_quadlet" 2>/dev/null; then
     echo "FAIL forgejo.container does not carry: ${pair}" >&2

@@ -1,8 +1,11 @@
 [Unit]
 Description=Forgejo
-After=network-online.target
-Wants=network-online.target
+After=network-online.target ultus-data-prepare.service
+Wants=network-online.target ultus-data-prepare.service
 RequiresMountsFor=/var/srv
+# The renderer exits 1 without this file, and Restart= would retry a startup it
+# cannot complete. Skip until the operator writes the secrets, then start it.
+ConditionPathExists=/var/srv/forgejo/secrets.env
 
 [Container]
 # Upstream documents the major tag for automatic minor upgrades and a manual

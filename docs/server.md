@@ -151,7 +151,7 @@ Both are system Quadlets in the rootful Podman store, so only root administers t
 
 Forgejo floats on the major tag. The registry publishes no `latest` tag, and upstream documents the major tag for automatic minor upgrades with a manual step for a major; the nightly backup and the restore drill are the recovery path for that major.
 
-`forgejo-config` runs as `ExecStartPre` and is the one writer of `/var/srv/forgejo/gitea/conf/app.ini`, mode `0600` owned `1001:1001`. It reads `/var/srv/forgejo/secrets.env`, refuses a file that is not mode `0600` owned root, refuses an unknown key, and refuses a value containing `#` or `;` because `app.ini` reads both as a comment start. The four required keys are `FORGEJO_ROOT_URL`, `FORGEJO_SECRET_KEY`, `FORGEJO_INTERNAL_TOKEN` and `FORGEJO_JWT_SECRET`. No unit carries `EnvironmentFile=`, because systemd publishes a unit's environment through `systemctl show`.
+`forgejo-config` runs as `ExecStartPre` and is the one writer of `/var/srv/forgejo/gitea/conf/app.ini`, mode `0600` owned `1001:1001`. It reads `/var/srv/forgejo/secrets.env`, refuses a file that is not mode `0600` owned root, refuses an unknown key, and refuses a value containing `#` or `;` because `app.ini` reads both as a comment start. The unit skips its start while the secrets file is absent, so the first boot does not retry a renderer that cannot run. The four required keys are `FORGEJO_ROOT_URL`, `FORGEJO_SECRET_KEY`, `FORGEJO_INTERNAL_TOKEN` and `FORGEJO_JWT_SECRET`. No unit carries `EnvironmentFile=`, because systemd publishes a unit's environment through `systemctl show`.
 
 Write the file as root before the first start:
 

@@ -1,7 +1,7 @@
 [Unit]
 Description=Back up GitHub starred repositories
-After=network-online.target
-Wants=network-online.target
+After=network-online.target ultus-data-prepare.service
+Wants=network-online.target ultus-data-prepare.service
 RequiresMountsFor=/var/srv
 # Podman creates a directory at a missing bind source, so a missing config must
 # skip the unit rather than mount a directory over the config path.
