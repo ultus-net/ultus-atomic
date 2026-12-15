@@ -1,8 +1,10 @@
 #!/bin/bash
-# Join the tailnet once, then publish every surface over TLS.
+# Join the tailnet once. Publishing belongs to ultus-ingress.service, so this
+# unit stays join-only and a fragment change never re-runs the join.
 #
-# Loopback publication alone exposes nothing off the box, and this is the only
-# path in: sshd stays disabled and no container port binds a wired interface.
+# Loopback publication alone exposes nothing off the box, and the tailnet is the
+# only path in: sshd stays disabled and no container port binds a wired
+# interface.
 set -ouex pipefail
 
 key=/var/srv/ultus/tailscale-authkey
@@ -24,10 +26,3 @@ fi
 # Tailscale SSH authenticates by tailnet identity, so this box carries no
 # authorized_keys and no sshd.
 tailscale set --ssh=true
-
-# --bg keeps each mount across reboots. One target per invocation.
-tailscale serve --bg --https=443 http://127.0.0.1:4096
-tailscale serve --bg --https=8443 http://127.0.0.1:9119
-tailscale serve --bg --https=10000 http://127.0.0.1:8642
-
-tailscale serve status

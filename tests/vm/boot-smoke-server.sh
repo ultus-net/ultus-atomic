@@ -216,6 +216,17 @@ for marker in 'ULTUS_SECRETS:ok' 'ULTUS_BACKUP_ENV:ok' 'ULTUS_RESTIC_PASS:ok' 'U
   fi
 done
 
+# The service stack is image-baked. The Quadlet generator builds the two service
+# units at boot, so `systemctl cat` proves it parsed them. No Forgejo secrets
+# exist here, so forgejo.service is expected to fail its ExecStartPre; the check
+# is that the unit exists and the plain units are enabled.
+probe 'ULTUS_SERVICES:(ok|missing)' 120 'ok=1; systemctl is-enabled --quiet gitout.timer || ok=0; systemctl is-enabled --quiet ultus-ingress.service || ok=0; systemctl cat forgejo.service >/dev/null 2>&1 || ok=0; systemctl cat gitout.service >/dev/null 2>&1 || ok=0; [[ $ok == 1 ]] && printf "ULTUS_SERVICES:%s\n" ok || printf "ULTUS_SERVICES:%s\n" missing'
+if ! normalize_log <"$log" | grep -cF 'ULTUS_SERVICES:ok' >/dev/null; then
+  echo "boot failed: the service stack is not installed in the booted image" >&2
+  dump_workloads
+  exit 1
+fi
+
 # The workloads pull their images on the first start. A pull can outlast the
 # unit's TimeoutStartSec on TCG, and Restart=on-failure retries it, so start
 # without waiting and poll instead.

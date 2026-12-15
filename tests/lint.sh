@@ -55,9 +55,13 @@ bash_scripts=(
   modules/server/usr/libexec/ultus/ultus-env
   modules/server/usr/libexec/ultus/opencode-service-config
   modules/server/usr/libexec/ultus/ultus-tailnet
+  modules/server/usr/libexec/ultus/ultus-ingress
+  modules/server/usr/libexec/ultus/lib/fragments.sh
   modules/server/usr/libexec/ultus/ultus-health
   modules/server/usr/libexec/ultus/ultus-backup
   modules/server/usr/libexec/ultus/ultus-update-window
+  modules/services/usr/libexec/ultus-atomic/build.d/60-services.sh
+  modules/services/usr/libexec/ultus/forgejo-config
   tests/test-server-env.sh
   tests/test-server-isolation.sh
   tests/workload-image-smoke.sh

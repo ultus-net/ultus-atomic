@@ -1,0 +1,30 @@
+[Unit]
+Description=Forgejo
+After=network-online.target ultus-data-prepare.service
+Wants=network-online.target ultus-data-prepare.service
+RequiresMountsFor=/var/srv
+# The renderer exits 1 without this file, and Restart= would retry a startup it
+# cannot complete. Skip until the operator writes the secrets, then start it.
+ConditionPathExists=/var/srv/forgejo/secrets.env
+
+[Container]
+# Upstream documents the major tag for automatic minor upgrades and a manual
+# upgrade for a major. The registry publishes no latest tag, so this floats on
+# 17 and the backup is the recovery path for a major.
+Image=codeberg.org/forgejo/forgejo:17
+ContainerName=forgejo
+PublishPort=127.0.0.1:3000:3000
+Volume=/var/srv/forgejo:/data:Z
+Environment=USER_UID=1001
+Environment=USER_GID=1001
+AutoUpdate=registry
+
+[Service]
+# The image reads app.ini and nothing else, so the root-only secrets reach it
+# through this renderer instead of the unit environment.
+ExecStartPre=/usr/libexec/ultus/forgejo-config
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

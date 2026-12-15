@@ -124,6 +124,13 @@ elif ! grep -qF -- '-K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0' "$server_hook"; then
 elif ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$prepare_unit"; then
   echo "FAIL ultus-data-prepare.service does not refuse an unmounted /var/srv" >&2
   failures=$((failures + 1))
+elif ! grep -qF 'gitout.timer' "$repo_root/tests/verify-image.sh" ||
+     ! grep -qF 'getent passwd services' "$repo_root/tests/verify-image.sh"; then
+  echo "FAIL tests/verify-image.sh does not assert the services account or the service timers" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'ULTUS_SERVICES:ok' "$repo_root/tests/vm/boot-smoke-server.sh"; then
+  echo "FAIL the server boot test does not prove the Quadlet generator produced the service units" >&2
+  failures=$((failures + 1))
 else
   echo "ok   the server hook creates agents with a range and linger, and the prepare unit refuses an unmounted disk"
 fi
@@ -257,17 +264,116 @@ else
   echo "ok   the workload workflow builds and smokes the image and never publishes"
 fi
 
+# One fragment per exposed surface. Ingress, health and backup read these, so a
+# duplicate listen port, an unknown key, a relative health path, or a quiesced
+# service with no unit must fail here instead of at the first boot.
+services_dirs=("$repo_root"/modules/*/usr/share/ultus/services.d)
+fragments=()
+for dir in "${services_dirs[@]}"; do
+  [[ -d $dir ]] || continue
+  for fragment in "$dir"/*.conf; do
+    [[ -f $fragment ]] && fragments+=("$fragment")
+  done
+done
+fragment_key() { sed -n "s/^$2=//p" "$1"; }
+fragment_fail=0
+declared_pairs=()
+if ((${#fragments[@]} == 0)); then
+  echo "FAIL no services.d fragment exists, so ingress and health would name no surface" >&2
+  failures=$((failures + 1))
+  fragment_fail=1
+fi
+for fragment in "${fragments[@]}"; do
+  file=${fragment#"$repo_root"/}
+  for key in name listen_port target_port health_path quiesce; do
+    count=$(grep -cE "^${key}=" "$fragment" || true)
+    if ((count > 1)); then
+      echo "FAIL ${file} declares ${key} more than once" >&2
+      fragment_fail=1
+    fi
+  done
+  unknown=$(grep -vE '^[[:space:]]*(#|$)' "$fragment" |
+    grep -vE '^(name|listen_port|target_port|health_path|quiesce)=' || true)
+  if [[ -n $unknown ]]; then
+    echo "FAIL ${file} carries a key the readers ignore:"$'\n'"$unknown" >&2
+    fragment_fail=1
+  fi
+  name=$(fragment_key "$fragment" name)
+  listen=$(fragment_key "$fragment" listen_port)
+  target=$(fragment_key "$fragment" target_port)
+  health=$(fragment_key "$fragment" health_path)
+  quiesce=$(fragment_key "$fragment" quiesce)
+  if [[ -z $name ]]; then
+    echo "FAIL ${file} declares no name, so a failed probe cannot name its unit" >&2
+    fragment_fail=1
+  fi
+  for pair in "listen_port:${listen}" "target_port:${target}"; do
+    key=${pair%%:*} value=${pair#*:}
+    if [[ ! $value =~ ^[0-9]+$ ]] || ((value < 1 || value > 65535)); then
+      echo "FAIL ${file} has no valid ${key} (got: ${value:-nothing})" >&2
+      fragment_fail=1
+    fi
+  done
+  if [[ -n $health && $health != /* ]]; then
+    echo "FAIL ${file} health_path is not absolute (got: ${health})" >&2
+    fragment_fail=1
+  fi
+  if [[ -n $quiesce && $quiesce != true && $quiesce != false ]]; then
+    echo "FAIL ${file} quiesce is neither true nor false (got: ${quiesce})" >&2
+    fragment_fail=1
+  fi
+  if [[ $quiesce == true ]] && ! find "$repo_root/modules" \
+      -name "${name}.service" -o -name "${name}.container" | grep -q .; then
+    echo "FAIL ${file} quiesces ${name}, but no module ships ${name}.service or ${name}.container" >&2
+    fragment_fail=1
+  fi
+  declared_pairs+=("${listen}:${target}")
+done
+duplicate_ports=$(for fragment in "${fragments[@]}"; do fragment_key "$fragment" listen_port; done |
+  sort | uniq -d | tr '\n' ' ')
+if [[ -n ${duplicate_ports// /} ]]; then
+  echo "FAIL two fragments share a listen_port: ${duplicate_ports}" >&2
+  fragment_fail=1
+fi
+
+# Every loopback publish must have a fragment, because the tailnet only reaches
+# a port ingress mounts. The tailnet listen port is independent of the loopback
+# one, so the shared key is the target. A fragment whose target has no publish
+# serves a dead port, so both directions are checked.
+declared_targets=()
+for pair in "${declared_pairs[@]}"; do
+  declared_targets+=("${pair#*:}")
+done
+published_targets=()
+while IFS= read -r pair; do
+  published_targets+=("${pair#*:}")
+done < <(
+  {
+    grep -rhoE -- '-p 127\.0\.0\.1:[0-9]+:[0-9]+' "$repo_root/modules" || true
+    grep -rhoE '^PublishPort=127\.0\.0\.1:[0-9]+:[0-9]+' "$repo_root/modules" || true
+  } | sed -E 's/.*127\.0\.0\.1:[0-9]+://' | sort -u
+)
+for target in "${published_targets[@]}"; do
+  if [[ " ${declared_targets[*]} " != *" $target "* ]]; then
+    echo "FAIL loopback target ${target} has no fragment, so the tailnet never reaches it" >&2
+    fragment_fail=1
+  fi
+done
+for target in "${declared_targets[@]}"; do
+  if [[ " ${published_targets[*]} " != *" $target "* ]]; then
+    echo "FAIL a fragment targets ${target}, but nothing publishes that loopback port" >&2
+    fragment_fail=1
+  fi
+done
+
 tailnet_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-tailnet.service
 tailnet_script=$repo_root/modules/server/usr/libexec/ultus/ultus-tailnet
-missing_surfaces=()
-for surface in '--https=443 http://127.0.0.1:4096' \
-               '--https=8443 http://127.0.0.1:9119' \
-               '--https=10000 http://127.0.0.1:8642'; do
-  # The pattern starts with --, so grep needs its own end-of-options marker.
-  grep -qF -- "$surface" "$tailnet_script" || missing_surfaces+=("$surface")
-done
-if ((${#missing_surfaces[@]} > 0)); then
-  echo "FAIL the tailnet script does not publish: ${missing_surfaces[*]}" >&2
+ingress_unit=$repo_root/modules/server/usr/lib/systemd/system/ultus-ingress.service
+ingress_script=$repo_root/modules/server/usr/libexec/ultus/ultus-ingress
+if ((fragment_fail)); then
+  failures=$((failures + 1))
+elif grep -qF -- 'tailscale serve ' "$tailnet_script"; then
+  echo "FAIL ultus-tailnet still publishes a surface; the join must be join-only" >&2
   failures=$((failures + 1))
 elif ! grep -qx 'hostname=ultus-server' "$tailnet_script"; then
   echo "FAIL the tailnet script does not join as ultus-server" >&2
@@ -278,18 +384,142 @@ elif ! grep -qF -- '--hostname="$hostname"' "$tailnet_script"; then
 elif ! grep -qF 'RequiresMountsFor=/var/srv' "$tailnet_unit"; then
   echo "FAIL ultus-tailnet.service can run before the data disk is mounted" >&2
   failures=$((failures + 1))
+elif ! grep -qx 'Before=ultus-ingress.service' "$tailnet_unit"; then
+  echo "FAIL ultus-tailnet.service is not ordered before ultus-ingress.service" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'RequiresMountsFor=/var/srv' "$ingress_unit"; then
+  echo "FAIL ultus-ingress.service can publish before the data disk is mounted" >&2
+  failures=$((failures + 1))
+elif ! grep -qx 'RemainAfterExit=yes' "$ingress_unit"; then
+  echo "FAIL ultus-ingress.service is not a one-shot state marker" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'After=var-srv.mount ultus-tailnet.service' "$ingress_unit"; then
+  echo "FAIL ultus-ingress.service can run before the tailnet join" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'tailscale serve status --json' "$ingress_script"; then
+  echo "FAIL ultus-ingress does not read the live serve table" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'tailscale serve reset' "$ingress_script"; then
+  echo "FAIL ultus-ingress never resets a removed fragment" >&2
+  failures=$((failures + 1))
+elif ! check_line=$(grep -n 'tailscale serve status --json' "$ingress_script" | head -1 | cut -d: -f1) ||
+     ! reset_line=$(grep -n 'tailscale serve reset' "$ingress_script" | head -1 | cut -d: -f1) ||
+     ((check_line > reset_line)); then
+  echo "FAIL ultus-ingress resets the serve table before it checks for a hand-added mount" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'http://127.0.0.1:${target_for[$listen]}' "$ingress_script"; then
+  echo "FAIL ultus-ingress can render a target on a wired interface" >&2
+  failures=$((failures + 1))
 else
-  echo "ok   the tailnet script publishes three loopback surfaces as ultus-server"
+  echo "ok   the fragments parse, the join is join-only, and ingress publishes them after its foreign-mount check"
+fi
+
+# Both services are Quadlets, so the definition is image-baked and a service
+# change is a host rebuild. A digest pin, a credentials file in the unit
+# environment, or a publish on a wired interface is a design violation, not a
+# style nit. forgejo-config is the one writer of app.ini, so its mode and
+# ownership checks are pinned here too.
+services_systemd=$repo_root/modules/services/usr/share/containers/systemd
+forgejo_quadlet=$services_systemd/forgejo.container
+gitout_quadlet=$services_systemd/gitout.container
+gitout_timer=$repo_root/modules/services/usr/lib/systemd/system/gitout.timer
+forgejo_config=$repo_root/modules/services/usr/libexec/ultus/forgejo-config
+quadlet_fail=0
+for quadlet in "$forgejo_quadlet" "$gitout_quadlet"; do
+  file=${quadlet#"$repo_root"/}
+  if [[ ! -f $quadlet ]]; then
+    echo "FAIL ${file} is missing" >&2
+    quadlet_fail=1
+    continue
+  fi
+  for key in 'AutoUpdate=registry' 'RequiresMountsFor=/var/srv'; do
+    if ! grep -qxF "$key" "$quadlet"; then
+      echo "FAIL ${file} does not set ${key}" >&2
+      quadlet_fail=1
+    fi
+  done
+  if ! grep -qF 'ultus-data-prepare.service' "$quadlet"; then
+    echo "FAIL ${file} can start before ultus-data-prepare.service creates its tree" >&2
+    quadlet_fail=1
+  fi
+  if grep -qE '^EnvironmentFile=' "$quadlet"; then
+    echo "FAIL ${file} puts a credentials file in systemd's unit environment" >&2
+    quadlet_fail=1
+  fi
+  if grep -qE '^Image=.*@sha256' "$quadlet"; then
+    echo "FAIL ${file} pins an image digest" >&2
+    quadlet_fail=1
+  fi
+  if grep -E '^PublishPort=' "$quadlet" | grep -qvE '^PublishPort=127\.0\.0\.1:'; then
+    echo "FAIL ${file} publishes a surface on a wired interface" >&2
+    quadlet_fail=1
+  fi
+done
+for pair in 'Image=codeberg.org/forgejo/forgejo:17' \
+            'PublishPort=127.0.0.1:3000:3000' \
+            'Volume=/var/srv/forgejo:/data:Z' \
+            'Environment=USER_UID=1001' \
+            'Environment=USER_GID=1001' \
+            'ConditionPathExists=/var/srv/forgejo/secrets.env' \
+            'ExecStartPre=/usr/libexec/ultus/forgejo-config'; do
+  if ! grep -qxF "$pair" "$forgejo_quadlet" 2>/dev/null; then
+    echo "FAIL forgejo.container does not carry: ${pair}" >&2
+    quadlet_fail=1
+  fi
+done
+for pair in 'Image=docker.io/jakewharton/gitout:latest' \
+            'Volume=/var/srv/gitout/repos:/data:Z' \
+            'Volume=/var/srv/gitout/config.toml:/config/config.toml:ro,Z' \
+            'Environment=PUID=1001' \
+            'Environment=PGID=1001' \
+            'ConditionPathExists=/var/srv/gitout/config.toml' \
+            'Type=oneshot'; do
+  if ! grep -qxF "$pair" "$gitout_quadlet" 2>/dev/null; then
+    echo "FAIL gitout.container does not carry: ${pair}" >&2
+    quadlet_fail=1
+  fi
+done
+if grep -qF '[Install]' "$gitout_quadlet" 2>/dev/null; then
+  echo "FAIL gitout.container installs itself, so boot would run the sync" >&2
+  quadlet_fail=1
+fi
+for pair in 'OnCalendar=daily' 'Persistent=true' 'WantedBy=timers.target'; do
+  if ! grep -qxF "$pair" "$gitout_timer" 2>/dev/null; then
+    echo "FAIL gitout.timer does not carry: ${pair}" >&2
+    quadlet_fail=1
+  fi
+done
+if [[ ! -f $forgejo_config ]]; then
+  echo "FAIL forgejo-config is missing, so Forgejo would start with no app.ini" >&2
+  quadlet_fail=1
+elif ! grep -qF "stat -c '%a %U'" "$forgejo_config" ||
+     ! grep -qF 'must not contain # or ;' "$forgejo_config" ||
+     ! grep -qxF 'chmod 0600 "$tmp"' "$forgejo_config" ||
+     ! grep -qxF 'chown 1001:1001 "$tmp"' "$forgejo_config" ||
+     ! grep -qF 'install -d -m 0755 -o 1001 -g 1001 "$data/gitea"' "$forgejo_config" ||
+     ! grep -qF 'gitea/conf/app.ini' "$forgejo_config"; then
+  echo "FAIL forgejo-config does not fail closed, own the tree Forgejo writes, or render the app.ini path" >&2
+  quadlet_fail=1
+fi
+if ((quadlet_fail)); then
+  failures=$((failures + 1))
+else
+  echo "ok   both Quadlets float, publish only on loopback, and forgejo-config fails closed"
 fi
 
 # The backup's whole point is the data disk, and /var/srv is a plain directory on
 # the OS disk when the mount fails. A backup of that stores an empty tree that
 # restores as a wiped box, so the unit must refuse it. The credentials stay out
 # of systemd's unit environment: `systemctl show` publishes that to any user.
+# Quiesce, probing and draining all read the same fragments, so no central unit
+# names a service.
 server_units=$repo_root/modules/server/usr/lib/systemd/system
 backup_unit=$server_units/ultus-backup.service
 backup_script=$repo_root/modules/server/usr/libexec/ultus/ultus-backup
+health_script=$repo_root/modules/server/usr/libexec/ultus/ultus-health
+prepare_script=$repo_root/modules/server/usr/libexec/ultus/ultus-data-prepare
 window_script=$repo_root/modules/server/usr/libexec/ultus/ultus-update-window
+fragments_lib=$repo_root/modules/server/usr/libexec/ultus/lib/fragments.sh
 dropin=$server_units/bootc-fetch-apply-updates.service.d/download-only.conf
 if ! grep -qF 'ConditionPathIsMountPoint=/var/srv' "$backup_unit"; then
   echo "FAIL ultus-backup.service would back up an unmounted /var/srv" >&2
@@ -300,8 +530,32 @@ elif grep -qE '^EnvironmentFile=' "$backup_unit" "$server_units/ultus-backup-for
 elif ! grep -qF -- '--keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune' "$backup_script"; then
   echo "FAIL ultus-backup does not apply the operator's retention policy" >&2
   failures=$((failures + 1))
-elif ! grep -qE '^ExecStopPost=-?/usr/bin/systemctl start opencode\.service hermes\.service$' "$backup_unit"; then
-  echo "FAIL ultus-backup.service does not restart the workloads after a failed or finished backup" >&2
+elif grep -qE '^Exec(StartPre|StopPost)=' "$backup_unit"; then
+  echo "FAIL ultus-backup.service names a service instead of reading the quiesce fragments" >&2
+  failures=$((failures + 1))
+elif [[ ! -f $fragments_lib ]]; then
+  echo "FAIL the shared fragment reader is missing, so each unit would parse the format itself" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'lib/fragments.sh' "$backup_script" ||
+     ! grep -qF 'trap restore EXIT' "$backup_script" ||
+     ! grep -qF '/var/srv/forgejo' "$backup_script" ||
+     ! grep -qF '/var/srv/gitout' "$backup_script"; then
+  echo "FAIL ultus-backup does not quiesce from the fragments, restore on every exit path, or cover the service trees" >&2
+  failures=$((failures + 1))
+elif ! grep -qF 'lib/fragments.sh' "$health_script" ||
+     grep -qE 'opencode|hermes' "$health_script"; then
+  echo "FAIL ultus-health does not probe the surfaces the fragments declare" >&2
+  failures=$((failures + 1))
+elif grep -qE 'opencode|hermes' "$window_script" ||
+     ! grep -qF 'lib/fragments.sh' "$window_script" ||
+     ! grep -qF 'systemctl stop "${units[@]}"' "$window_script" ||
+     ! grep -qF 'systemctl start "${units[@]}"' "$window_script"; then
+  echo "FAIL the update window names a service instead of draining and restarting the quiesced fragments" >&2
+  failures=$((failures + 1))
+elif ! grep -qF '/var/srv/forgejo' "$prepare_script" ||
+     ! grep -qF '/var/srv/gitout' "$prepare_script" ||
+     ! grep -qF -- '-o services -g services' "$prepare_script"; then
+  echo "FAIL ultus-data-prepare does not create the service trees owned by services" >&2
   failures=$((failures + 1))
 elif ! grep -qx 'Environment=RESTIC_CACHE_DIR=/var/lib/ultus/restic-cache' "$backup_unit" ||
      ! grep -qx 'Environment=RESTIC_CACHE_DIR=/var/lib/ultus/restic-cache' "$server_units/ultus-backup-forget.service"; then
@@ -314,11 +568,8 @@ elif ! grep -qF 'bootc upgrade --download-only --quiet' "$dropin" ||
 elif ! grep -qF 'bootc upgrade --from-downloaded --apply' "$window_script"; then
   echo "FAIL the window does not apply the staged deployment" >&2
   failures=$((failures + 1))
-elif ! grep -qF 'systemctl start opencode.service hermes.service' "$window_script"; then
-  echo "FAIL the window does not restart the workloads when the apply fails" >&2
-  failures=$((failures + 1))
 else
-  echo "ok   the backup refuses an unmounted disk, restarts the workloads, and the window applies only a staged deployment"
+  echo "ok   the backup, health and window units read the fragments and the prepare unit owns the service trees"
 fi
 
 # The NVIDIA variant installs a second manifest (#72). The shared image reads
@@ -365,7 +616,7 @@ else
   echo "ok   the NVIDIA variant names its own manifest and the shared image does not"
 fi
 
-# Each host copies one module tree by name, so a host cannot inherit another
+# Each host copies its module trees by name, so a host cannot inherit another
 # host's module. build/common.sh copies whatever /ctx/modules/* it finds, so a
 # COPY that drifts silently ships the wrong role.
 ctx_trees=$(grep -oE '^COPY (build|manifests|overlay) ' "$repo_root/Containerfile")
@@ -376,18 +627,59 @@ for cf in "$repo_root"/Containerfile*; do
   mapfile -t module_copies < <(grep -E '^COPY modules([ /]|$)' "$cf" || true)
   case $name in
     Containerfile|Containerfile.nvidia) expected='COPY modules/desktop /modules/desktop' ;;
-    Containerfile.server) expected='COPY modules/server /modules/server' ;;
+    Containerfile.server) expected='COPY modules/server /modules/server COPY modules/services /modules/services' ;;
     *) expected= ;;
   esac
+  copies=$(printf '%s ' "${module_copies[@]:-}")
   if [[ $trees != "$ctx_trees" ]]; then
     echo "FAIL ${name} exposes different build-context trees than Containerfile" >&2
     failures=$((failures + 1))
-  elif ((${#module_copies[@]} != 1)) || [[ ${module_copies[0]:-} != "$expected" ]]; then
-    echo "FAIL ${name} must contain exactly one module copy: ${expected}" >&2
+  elif [[ ${copies% } != "$expected" ]]; then
+    echo "FAIL ${name} must contain exactly these module copies: ${expected}" >&2
     failures=$((failures + 1))
   fi
 done
-echo "ok   every Containerfile copies one module tree by name"
+echo "ok   every Containerfile copies its module trees by name"
+
+# The service stack owns its account and its enablement. A hook that creates the
+# wrong uid leaves every service directory owned by nobody, and an unenabled
+# unit never runs.
+services_hook=$repo_root/modules/services/usr/libexec/ultus-atomic/build.d/60-services.sh
+services_dropin=$repo_root/modules/services/usr/lib/systemd/system/podman-auto-update.service.d/rollback.conf
+services_hook_fail=0
+if [[ ! -f $services_hook ]]; then
+  echo "FAIL ${services_hook#"$repo_root"/} is missing, so the services user is never created" >&2
+  services_hook_fail=1
+elif ! grep -qF 'useradd -u 1001 -g services' "$services_hook"; then
+  echo "FAIL the services hook does not create the services user with uid 1001" >&2
+  services_hook_fail=1
+elif ! grep -qF -- '-K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0' "$services_hook"; then
+  echo "FAIL the services hook gives services a subordinate range it never uses" >&2
+  services_hook_fail=1
+fi
+for unit in gitout.timer ultus-ingress.service podman-auto-update.timer; do
+  if ! grep -qF "$unit" "$services_hook"; then
+    echo "FAIL the services hook never enables ${unit}" >&2
+    services_hook_fail=1
+  fi
+done
+if ! grep -qF '[[ -f /usr/share/containers/systemd/$quadlet ]]' "$services_hook" 2>/dev/null; then
+  echo "FAIL the services hook does not assert that a shipped Quadlet exists" >&2
+  services_hook_fail=1
+fi
+if [[ ! -f $services_dropin ]]; then
+  echo "FAIL the podman-auto-update rollback drop-in is missing" >&2
+  services_hook_fail=1
+elif ! grep -qx 'ExecStart=' "$services_dropin" ||
+     ! grep -qxF 'ExecStart=/usr/bin/podman auto-update --rollback' "$services_dropin"; then
+  echo "FAIL the rollback drop-in does not replace the stock command with --rollback" >&2
+  services_hook_fail=1
+fi
+if ((services_hook_fail)); then
+  failures=$((failures + 1))
+else
+  echo "ok   the services hook creates the account, enables the units and asserts the Quadlets"
+fi
 
 # The two helpers the variant path adds are decision functions, so exercise
 # them here: a matching devel must pass, a mismatched or absent one must fail

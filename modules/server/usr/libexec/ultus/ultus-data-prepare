@@ -1,7 +1,7 @@
 #!/bin/bash
-# Create the subtree the workloads mount. A tmpfiles rule cannot do this: it
-# would create the same directories on the OS disk when the data disk is absent,
-# and a container would then write to the wrong filesystem.
+# Create the subtree the workloads and services mount. A tmpfiles rule cannot do
+# this: it would create the same directories on the OS disk when the data disk is
+# absent, and a container would then write to the wrong filesystem.
 set -ouex pipefail
 
 fail() { echo "ultus-data-prepare: $1" >&2; exit 1; }
@@ -15,3 +15,9 @@ install -d -m 0700 -o agents -g agents \
   /var/srv/opencode/share /var/srv/opencode/config /var/srv/opencode/state \
   /var/srv/hermes/data
 install -d -m 0700 -o agents -g agents /var/lib/agents
+
+# The service stack writes as uid 1001, so the host account must own its trees.
+# The bind sources exist before Podman starts, so a missing Quadlet config fails
+# on ConditionPathExists= instead of being replaced by a directory.
+install -d -m 0700 -o services -g services \
+  /var/srv/forgejo /var/srv/gitout /var/srv/gitout/repos

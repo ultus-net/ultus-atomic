@@ -14,7 +14,7 @@ Both are atomic OS images. `bootc upgrade` moves a host forward, `bootc rollback
 | Build file | `Containerfile` | `Containerfile.server` |
 | Extra packages | `manifests/packages-desktop.txt` | `manifests/packages-server.txt` |
 | Role module | `modules/desktop/` | `modules/server/` |
-| Ships | niri, Dux Modular Shell, Dux Greeter, Ghostty, an Xfce fallback, Steam | rootless agent workloads, a tailnet join and its three serve mounts, a nightly backup, an update window |
+| Ships | niri, Dux Modular Shell, Dux Greeter, Ghostty, an Xfce fallback, Steam | rootless agent workloads, the Forgejo and gitout service stack, a tailnet join with one ingress mount per surface fragment, a nightly backup, an update window |
 | Accounts in the image | none | `agents`, uid 1000, for the workloads |
 | Image gate | `tests/verify-image.sh` | `tests/verify-image.sh --server` |
 
@@ -26,8 +26,8 @@ The shared trees are `build/` (the build scripts), `overlay/` (files every role 
 
 - **Disposable hosts with one drive.** Each host carries the OS partitions plus one `ultus-data` partition. Nothing on the OS disk is worth rescuing: a host comes back from a reinstall and a restic restore.
 - **Agents never run on the host.** Hermes and OpenCode run in rootless Podman containers as `agents`, read-only, with no host namespace, no capabilities and no container socket.
-- **One route in.** The workloads publish on `127.0.0.1` only, and `tailscale serve` publishes the three surfaces the operator uses. `sshd` stays disabled.
-- **Updates inside a window.** On the server, bootc's own timer only downloads; a nightly timer drains the workloads, applies the staged deployment and reboots. A failed apply restarts the workloads and leaves the host up.
+- **One route in.** Every service publishes on `127.0.0.1` only, and `ultus-ingress` publishes one `tailscale serve` mount per surface fragment. `sshd` stays disabled.
+- **Updates inside a window.** On the server, bootc's own timer only downloads; a nightly timer drains every quiesced service, applies the staged deployment and reboots. A failed apply restarts the drained services and leaves the host up.
 
 ## Status
 
@@ -35,10 +35,11 @@ The shared trees are `build/` (the build scripts), `overlay/` (files every role 
 | --- | --- |
 | Base | Fedora `fedora-bootc:latest`, floating; a weekly scheduled build rebuilds from the newest base and promotes on green |
 | Desktop image | Builds, boots to the greeter in a VM, and provisions the desktop on first login |
-| Server image | Builds, verifies, and boots with a data disk in its own CI job: rootless workloads, tailnet, backup and update window ([detail](docs/server.md)) |
+| Server image | Builds, verifies, and boots with a data disk in its own CI job: rootless workloads, the Quadlet service stack, tailnet, backup and update window ([detail](docs/server.md)) |
 | NVIDIA variant | Builds and verifies in an advisory job. The gaming dogfood is still manual |
-| Agents | OpenCode and Hermes run as rootless containers. Each image reference floats on a `:latest` tag and carries `io.containers.autoupdate=registry`; the operator can still pin one from the data disk |
-| Tailnet | Every image carries `tailscale`, and the server ships the join plus the three `serve` mounts. `tailscaled` is not yet enabled at boot, so a host runs `systemctl enable --now tailscaled` once until [#151](https://github.com/ultus-net/ultus-atomic/issues/151) lands |
+| Agents | OpenCode and Hermes run as rootless containers. Each image reference floats on a tag and carries `io.containers.autoupdate=registry`; the operator can still pin one from the data disk |
+| Service stack | Forgejo and gitout run as Quadlets in the server image, each floating on a tag with `AutoUpdate=registry`. One `services.d` fragment per surface drives ingress, health and backup ([detail](docs/server.md)) |
+| Tailnet | Every image carries `tailscale`, and the server joins the tailnet and publishes the surfaces its fragments declare. The join is join-only; `ultus-ingress.service` applies one mount per fragment |
 | Publishing | CI signs every published digest with cosign keyless OIDC and attests the SBOM. `:latest` moves on a manual promotion or a green weekly build |
 | Dotfiles | The [dotfiles repository](https://github.com/ultus-net/dotfiles) stays authoritative for shell and user configuration |
 

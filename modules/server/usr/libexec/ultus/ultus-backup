@@ -1,6 +1,6 @@
 #!/bin/bash
-# Back up the data disk, or apply the retention policy, with the workloads
-# stopped for the backup.
+# Back up the data disk, or apply the retention policy, with every service that
+# declares quiesce=true stopped for the backup.
 #
 # /var/srv is a plain directory on the OS disk when the mount fails, and backing
 # that up stores an empty tree that looks like a backup. Refuse it here as well as
@@ -9,6 +9,9 @@
 #   ultus-backup          back up
 #   ultus-backup forget   apply the retention policy
 set -ouex pipefail
+
+# shellcheck source=lib/fragments.sh
+source /usr/libexec/ultus/lib/fragments.sh
 
 op=${1:-backup}
 case $op in
@@ -19,6 +22,7 @@ esac
 fail() { echo "ultus-backup: $1" >&2; exit 1; }
 
 env_file=/var/srv/ultus/backup.env
+fragment_dir=/usr/share/ultus/services.d
 
 mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did not mount"
 [[ -r $env_file ]] || fail "cannot read $env_file"
@@ -26,7 +30,7 @@ mountpoint -q /var/srv || fail "/var/srv is not a mountpoint; the data disk did 
 # Read the credentials here rather than through EnvironmentFile=: systemd
 # publishes a unit's environment to unprivileged `systemctl show`, and this file
 # holds the repository credentials. Only the RESTIC_*, AWS_* and B2_* keys are
-# exported, so the workloads' secrets cannot reach the restic process.
+# exported, so the services' secrets cannot reach the restic process.
 file_mode=$(stat -c '%a %U' "$env_file")
 [[ $file_mode == '600 root' ]] || fail "$env_file must be mode 0600 owned by root, got $file_mode"
 
@@ -46,7 +50,34 @@ export RESTIC_PASSWORD_FILE=${RESTIC_PASSWORD_FILE:-/var/srv/ultus/restic-passwo
 if [[ $op == forget ]]; then
   exec restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 fi
-exec restic backup \
+
+# A service that is writing during the restic read can restore torn. The
+# fragments name the units, so this script does not, and the trap restarts each
+# one on every exit path.
+declare -A quiesced=()
+while IFS= read -r fragment; do
+  fragment_parse "$fragment" || fail "cannot parse $fragment"
+  [[ $FRAGMENT_QUIESCE == true ]] || continue
+  [[ -n $FRAGMENT_NAME ]] || fail "$fragment quiesces no unit"
+  quiesced["${FRAGMENT_NAME}.service"]=1
+done < <(fragment_files "$fragment_dir")
+units=("${!quiesced[@]}")
+
+restore() {
+  local unit
+  for unit in "${units[@]}"; do
+    systemctl start "$unit" ||
+      echo "ultus-backup: cannot restart $unit; start it by hand" >&2
+  done
+}
+trap restore EXIT
+
+for unit in "${units[@]}"; do
+  systemctl stop "$unit"
+done
+
+restic backup \
   --tag ultus-server \
   --exclude-caches \
-  /var/srv/ultus /var/srv/opencode /var/srv/hermes /var/srv/repos
+  /var/srv/ultus /var/srv/opencode /var/srv/hermes /var/srv/repos \
+  /var/srv/forgejo /var/srv/gitout
