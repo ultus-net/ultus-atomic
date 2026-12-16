@@ -71,10 +71,13 @@ test -f "$terra_key" || {
 }
 # The bootstrap transaction is unverified, so pin the key it installs. A key
 # swapped under the repository would satisfy gpgcheck while signing packages
-# this image never chose.
+# this image never chose. The base image has no home directory for root, and
+# gpg refuses to start without a writable homedir, so hand it a throwaway one.
+terra_gnupg=$(mktemp -d)
 terra_fingerprint=C2AC02124AF114F086592E3C8DDE7D14C1C23D8C
-terra_key_fingerprint=$(gpg --batch --show-keys --with-colons "$terra_key" 2>/dev/null |
+terra_key_fingerprint=$(gpg --homedir "$terra_gnupg" --batch --show-keys --with-colons "$terra_key" 2>/dev/null |
   awk -F: '/^fpr:/ {print $10; exit}')
+rm -rf "$terra_gnupg"
 [[ $terra_key_fingerprint == "$terra_fingerprint" ]] || {
   echo "the Terra release key is ${terra_key_fingerprint:-unreadable}, not ${terra_fingerprint}" >&2
   exit 1
@@ -121,6 +124,18 @@ noctalia config validate /etc/xdg/noctalia >/dev/null || {
 }
 noctalia-greeter sessions | grep -qx 'Umbriel' || {
   echo "the greeter does not list the Umbriel session" >&2
+  exit 1
+}
+# The greeter package's post-install writes a template sync.toml with no last
+# session, and its tmpfiles C rule only fills a missing file. The template would
+# shadow the Umbriel seed on first boot, and the sessions list opens with Niri,
+# so write the image's seed over the template. A session chosen at the login
+# screen still persists, because the C rule never overwrites it.
+install -o greetd -g greetd -m 0640 \
+  /usr/share/ultus-atomic/greeter/sync.toml \
+  /var/lib/noctalia-greeter/sync.toml
+grep -qx 'last = "Umbriel"' /var/lib/noctalia-greeter/sync.toml || {
+  echo "the image does not seed the Umbriel session" >&2
   exit 1
 }
 grep -qx 'command = "noctalia-greeter-session"' /etc/greetd/config.toml || {

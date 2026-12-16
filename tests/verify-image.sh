@@ -120,14 +120,30 @@ id -u "$greeter_user" >/dev/null 2>&1 ||
   fail "FAIL the greeter user '$greeter_user' does not exist"
 
 # Every unit the image's own preset enables installs into a session target the
-# image carries. The image no longer provisions a home on first login, so a
-# login starts the session instead of waiting on a setup step that could hang.
+# image carries, and the preset's enable link is really there. The image no
+# longer provisions a home on first login, so a login starts the session instead
+# of waiting on a setup step that could hang.
 for unit in "${preset_units[@]}"; do
   target=$(sed -n 's/^WantedBy=//p' /usr/lib/systemd/user/"$unit" | head -1)
   [[ -n $target ]] || fail "FAIL $unit installs into no target"
   [[ -f /usr/lib/systemd/user/$target ]] ||
     fail "FAIL $unit installs into $target, which the image does not carry"
+  [[ -L /etc/systemd/user/$target.wants/$unit || -L /usr/lib/systemd/user/$target.wants/$unit ]] ||
+    fail "FAIL the preset enables $unit but no $target.wants link exists"
 done
+# An image-owned tmpfiles C rule seeds a target only when that target is
+# missing. A baked target with different content would win on first boot and
+# leave the seed unused, so any baked target must equal its source. This holds
+# without naming the desktop, so a swap keeps the check.
+while IFS= read -r -d '' rule; do
+  rpm -qf "$rule" >/dev/null 2>&1 && continue
+  while read -r type target mode user group age source; do
+    [[ $type == C && -n ${source:-} && $source != - ]] || continue
+    [[ -e $target ]] || continue
+    cmp -s "$source" "$target" ||
+      fail "FAIL the baked $target differs from its $rule seed source $source"
+  done < <(awk '$1 == "C"' "$rule")
+done < <(find /etc/tmpfiles.d /usr/lib/tmpfiles.d -type f -print0 2>/dev/null)
 IN_IMAGE
 echo "ok   the desktop contract holds: image units verify, bindings resolve, the greeter and a session start, the preset lands in a session target"
 fi

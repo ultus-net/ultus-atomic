@@ -1157,16 +1157,17 @@ if ! grep -qF 'wait_for "DUX_USER:${test_user}"' "$boot_smoke" ||
 elif ! grep -qF -- "--repofrompath 'terra,https://repos.fyralabs.com/terra\$releasever'" "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF 'gpgcheck=1' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF 'terra_fingerprint=C2AC02124AF114F086592E3C8DDE7D14C1C23D8C' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
+     ! grep -qF -- 'gpg --homedir "$terra_gnupg"' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF 'dnf5 remove -y terra-release' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF 'cannot read ${path}' "$repo_root/build/manifest.sh" ||
      ! grep -qF 'install_manifest "$manifest"' "$common" ||
      ! grep -qF 'install_manifest /ctx/manifests/packages-desktop.txt' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF '/usr/libexec/ultus-atomic/build.d/*.sh' "$common" ||
      grep -qF 'packages-common.txt || true' "$common"; then
-  echo "FAIL the Terra pin, the manifest reader or a manifest install does not fail closed" >&2
+  echo "FAIL the Terra pin, its key read, the manifest reader or a manifest install does not fail closed" >&2
   failures=$((failures + 1))
 else
-  echo "ok   the Terra repo pin and both manifest installs fail closed"
+  echo "ok   the Terra repo pin, its homedir key read and both manifest installs fail closed"
 fi
 
 # boot-smoke.sh gained an opt-in POST_LOGIN_CMD hook for automated post-login

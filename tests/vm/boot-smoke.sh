@@ -178,9 +178,13 @@ if [[ $login == 1 ]]; then
   serial_write 'echo "DUX_KARGS:$(ls /usr/lib/bootc/kargs.d/ | tr "\n" ",")"'
   serial_write 'echo "DUX_DEPLOYMENT:$(ostree admin status 2>/dev/null | head -2 | tr "\n" " ")"'
   # The graphical login and this console login share one user manager, so the
-  # compositor's and the shell's units answer here. The seat0/tty1 line proves
-  # the session came from the greeter's virtual terminal, not from the serial
-  # console, and niri stays selectable as the backup session.
+  # compositor's and the shell's units answer here. The two greeter-path facts
+  # are already in the log before this point: logind printed a new session for
+  # the test account after the credentials were typed into the greeter, which
+  # only happens if the greeter took the keyboard and authenticated; and the
+  # seat0/tty1 line below puts that session on the greeter's virtual terminal
+  # rather than on this serial console. niri stays selectable as the backup
+  # session.
   serial_write 'printf "DUX_UMBRIEL_UNIT:%s\n" "$(systemctl --user is-active umbriel.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
   serial_write 'printf "DUX_NOCTALIA_UNIT:%s\n" "$(systemctl --user is-active noctalia.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
   serial_write 'printf "DUX_UMBRIEL_PROC:%s\n" "$(pgrep -x umbriel >/dev/null && echo ok || echo missing)"'

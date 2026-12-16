@@ -43,10 +43,11 @@ render node and the input devices.
 
 The greeter records the last-used session in
 `/var/lib/noctalia-greeter/sync.toml`. The module ships
-`/usr/share/ultus-atomic/greeter/sync.toml` and a tmpfiles rule installs it as
-`greetd:greetd` with `last = "Umbriel"`, so a fresh install opens the Umbriel
-session. The rule only creates a missing file, so a session chosen at the login
-screen survives the next boot.
+`/usr/share/ultus-atomic/greeter/sync.toml`, and the build also writes it over
+the template the greeter package bakes at that path, so a fresh install opens
+the Umbriel session. A tmpfiles rule installs the same seed as `greetd:greetd`
+when the file is missing, so a reset `/var` is seeded too. The rule only creates
+a missing file, so a session chosen at the login screen survives the next boot.
 
 The seed's failure contract is retry on the next boot, because tmpfiles is
 idempotent and the rule runs before greetd. A failed greeter start is visible in

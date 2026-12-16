@@ -68,13 +68,15 @@ product, so these survive a swap:
   pinned, and the definition is removed again before the layer commits;
 - the greeter seed is TOML that names the last session, is installed for the
   greetd account, and is only created when it is missing, so a session chosen at
-  the login screen survives;
+  the login screen survives; the build rewrites any template the greeter package
+  baked at the seed path, so the seed applies on first boot;
 - every binding in the module names an absolute unit path;
 - in the image: every unit the image ships outside a package, and every unit its
   own user preset enables, passes `systemd-analyze verify`; every binding
   resolves; the greeter command and a session entry name executables; the greeter
-  account exists; and every preset-enabled unit installs into a session target
-  the image carries.
+  account exists; every preset-enabled unit installs into a session target
+  the image carries; and every baked target of an image-owned tmpfiles `C` rule
+  equals its source, so a template cannot shadow a seed.
 
 A swap that breaks one of those reds the suite, which is the point: the
 assertions describe what a desktop has to do, not which desktop is installed.
