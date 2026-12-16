@@ -42,10 +42,11 @@ echo "ok   zstd and libzstd are both ${zstd_version}, and zstd runs"
 # The desktop contract, expressed in terms any desktop satisfies: every unit the
 # image ships outside a package, and every unit its own preset enables, verifies;
 # every binding resolves; the greeter command and a session entry name
-# executables; and first-login setup is gated, ordered, bounded and marks
-# completion. Nothing below names the shipped desktop, so these assertions
-# survive a swap. A headless image has none of it, so --headless skips the block,
-# and so does --server: the server image ships no desktop at all.
+# executables; the greeter account exists; and every unit the preset enables
+# installs into a session target the image carries. Nothing below names the
+# shipped desktop, so these assertions survive a swap. A headless image has none
+# of it, so --headless skips the block, and so does --server: the server image
+# ships no desktop at all.
 if ((!headless && !server)); then
 "$runtime" run --rm -i "$image" bash -s <<'IN_IMAGE'
 set -euo pipefail
@@ -112,21 +113,23 @@ for dir in /usr/share/wayland-sessions /usr/share/xsessions; do
 done
 [[ -n $session ]] || fail "FAIL no session entry names an executable"
 
-# First-login setup is gated on a condition script, ordered, bounded and marks
-# completion, so a crash retries and a hang cannot hold the session open.
-setup_unit=
-for unit in "${own_user_units[@]}"; do
-  grep -q '^ExecCondition=' "$unit" && setup_unit=$unit
+# The greeter runs as an account the image carries, so greetd can drop to it.
+greeter_user=$(sed -n 's/^[[:space:]]*user[[:space:]]*=[[:space:]]*//p' /etc/greetd/config.toml | head -1)
+greeter_user=${greeter_user//\"/}
+id -u "$greeter_user" >/dev/null 2>&1 ||
+  fail "FAIL the greeter user '$greeter_user' does not exist"
+
+# Every unit the image's own preset enables installs into a session target the
+# image carries. The image no longer provisions a home on first login, so a
+# login starts the session instead of waiting on a setup step that could hang.
+for unit in "${preset_units[@]}"; do
+  target=$(sed -n 's/^WantedBy=//p' /usr/lib/systemd/user/"$unit" | head -1)
+  [[ -n $target ]] || fail "FAIL $unit installs into no target"
+  [[ -f /usr/lib/systemd/user/$target ]] ||
+    fail "FAIL $unit installs into $target, which the image does not carry"
 done
-[[ -n $setup_unit ]] || fail "FAIL no user unit gates first-login setup on a condition"
-condition=$(sed -n 's/^ExecCondition=//p' "$setup_unit" | head -1)
-[[ -x $condition ]] || fail "FAIL the first-login condition $condition is not executable"
-grep -q '^Before=graphical-session-pre.target' "$setup_unit" ||
-  fail "FAIL the first-login unit is not ordered before the session"
-grep -q '^TimeoutStartSec=' "$setup_unit" || fail "FAIL the first-login unit has no start timeout"
-grep -q '^ExecStartPost=' "$setup_unit" || fail "FAIL the first-login unit writes no completion marker"
 IN_IMAGE
-echo "ok   the desktop contract holds: image units verify, bindings resolve, the greeter and a session start, first-login is bounded"
+echo "ok   the desktop contract holds: image units verify, bindings resolve, the greeter and a session start, the preset lands in a session target"
 fi
 
 # The first-boot provisioning is wired: the image carries the pinned Brewfile,
@@ -193,9 +196,10 @@ upgrade_probe=$("$runtime" run --rm "$image" bash -c '
   set -eu
   rule=/usr/lib/tmpfiles.d/ultus-atomic-upgrade.conf
   mapfile -t legacy < <(sed -n "s/^r \\([^ ]*\\) .*/\\1/p" "$rule")
-  # The previous identity wrote exactly three entries under /etc: its motd file
-  # and the two user-unit links its preset made.
-  if (( ${#legacy[@]} != 3 )); then echo "expected-3-removals-found-${#legacy[@]}"; exit 0; fi
+  # Earlier images wrote exactly five entries under /etc: the motd file of the
+  # previous name, its two user-unit links, and the two links the retired
+  # desktop preset made.
+  if (( ${#legacy[@]} != 5 )); then echo "expected-5-removals-found-${#legacy[@]}"; exit 0; fi
   status=ok
   for kind in file link; do
     root=/tmp/tmpfiles-probe-$kind

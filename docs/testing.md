@@ -24,7 +24,7 @@ sudo tests/vm/make-disk.sh ghcr.io/ultus-net/ultus-atomic@"$digest" output
 
 `make-disk.sh` refuses an image that is not in rootful podman storage, hence the explicit pull. The `skopeo inspect` call is the same one the promotion record uses, so this digest matches the recorded one. `output/` holds only bootc-image-builder output and is gitignored, and `make-disk.sh` does not clear it, so `rm -rf output` drops an earlier candidate's disk that later commands on this page would otherwise boot.
 
-`boot-smoke.sh` boots the qcow2 headless, asserts that `greetd` starts, treats the greeter session line on the serial console as the fast signal, warns when `graphical.target` is not reported, then logs in as that account and asserts the live greeter session through `loginctl`. When the login probe finds no greeter session, it prints process wait channels, the `greetd` unit state, sessions, the `/dev/dri` entries, and failed units to the console, because the unprivileged test account cannot read the journal. It then starts the two first-login units the way `graphical-session-pre.target` does, and checks the niri config, the DMS binds, the dark session seed, the per-user `dms.service` link, the image-level `niri.service` binding, the preset enablement, and the greeter seed.
+`boot-smoke.sh` boots the qcow2 headless, asserts that `greetd` starts, treats the greeter session line on the serial console as the fast signal, warns when `graphical.target` is not reported, then types the test account and password into the graphical greeter over QEMU's monitor and waits for logind to report the login. It then logs in on the serial console, because the unprivileged test account cannot read the graphical journal, and asserts the `umbriel.service` and `noctalia.service` units, their processes, a `seat0`/`tty1` session, and niri's session entry. When the greeter login fails it prints process wait channels, the `greetd` unit state, sessions, the `/dev/dri` entries, and failed units to the console.
 
 ```bash
 export TEST_USER=dux TEST_PASSWORD=dux-test
@@ -64,7 +64,7 @@ qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 4096 -smp 2 -snapshot \
   -device virtio-vga-gl -display gtk,gl=on
 ```
 
-Log in with the test account (`dux` / `dux-test` by default). The DMS bar, the dark background, and the DMS keybinds come from the first-login setup described in [First login](first-login.md).
+Log in with the test account (`dux` / `dux-test` by default). The bar, the wallpaper, and the keybinds come from the image defaults under `/etc/xdg`, described in [First login](first-login.md).
 
 `.vm/dogfood_login.py` drives that login and asserts the session instead of leaving it to the eye:
 
@@ -72,13 +72,13 @@ Log in with the test account (`dux` / `dux-test` by default). The DMS bar, the d
 DOGFOOD_PROBE=7 python3 .vm/dogfood_login.py .vm/dogfood-7 output/qcow2/disk.qcow2
 ```
 
-Probe 7 logs in on the serial console, clicks through the greeter's user picker, types the password, then polls `niri.service` and `dms.service` as the user. It exits 0 only when both report `active`, and it writes screenshots to the run directory, so give each candidate its own directory. The driver is local and untracked: `.gitignore` excludes `.vm/`, so a fresh clone has the procedure but not the driver.
+Probe 7 clicks through the greeter's user picker, types the password, then polls `umbriel.service` and `noctalia.service` as the user. It exits 0 only when both report `active`, and it writes screenshots to the run directory, so give each candidate its own directory. The driver is local and untracked: `.gitignore` excludes `.vm/`, so a fresh clone has the procedure but not the driver.
 
 The image disables Plymouth (`plymouth.enable=0`), so both the VM and real hardware show the text boot instead of a splash.
 
 ## Hardware install and UAT
 
-No build of this image has run on physical hardware. Physical runs use the HP EliteDesk 800 G4 Mini for both roles: the generic image for the GUI checks below, then the server image for the headless set. The `nvidia` image needs the RTX 3070 host, because the mini has no NVIDIA hardware. The VM covers the greeter session and the first-login units and nothing else: it never logs in through the greeter's picker, never starts the Xfce fallback or a second session, and never renders the desktop ([Known gaps](known-gaps.md)). This section is the order that closes those gaps, and the evidence to keep for each check.
+No build of this image has run on physical hardware. Physical runs use the HP EliteDesk 800 G4 Mini for both roles: the generic image for the GUI checks below, then the server image for the headless set. The `nvidia` image needs the RTX 3070 host, because the mini has no NVIDIA hardware. The VM covers the greeter login, the compositor and the shell units, and the session defaults that ship in the image. It never starts the Xfce fallback or a second session, and it never judges rendered pixels ([Known gaps](known-gaps.md)). This section is the order that closes those gaps, and the evidence to keep for each check.
 
 ### Record the machine first
 
@@ -122,9 +122,9 @@ Each row earns its place because the VM cannot reach it. A pass means the eviden
 | --- | --- | --- |
 | Secure Boot boot | Boot with firmware Secure Boot on | `bootctl status` showing `SecureBoot: enabled`, and the boot completing to the greeter |
 | Greeter | Pick the account in the user picker and log in | Screenshot of the picker and of the session after login |
-| First login provisioning | `systemctl --user status ultus-atomic-desktop.service` | Unit `active`, completion marker present, `~/.config/niri/config.kdl` written, `dms.service` `active` |
-| Desktop | Bar, launcher, Ghostty, a screenshot | Screenshot, and `systemctl --user is-active dms.service` |
-| Xfce fallback | Log out, choose the Xfce X11 session | Session runs, and `niri.service` and `dms.service` are absent from it |
+| Session startup | `systemctl --user status umbriel.service noctalia.service` | Both units `active`, `umbriel` and `noctalia` processes present, no setup unit or completion marker |
+| Desktop | Bar, launcher, Ghostty, a screenshot | Screenshot, and `systemctl --user is-active noctalia.service` |
+| Xfce fallback | Log out, choose the Xfce X11 session | Session runs, and `umbriel.service`, `noctalia.service` and `niri.service` are absent from it |
 | Second session | Start a second session while one runs | Both sessions listed by `loginctl list-sessions`, no crash |
 | Screen sharing | Share a screen from a browser | A live share, plus `systemctl --user status xdg-desktop-portal` |
 | Applications | Flathub set present, Steam launches one game | Screenshot of the game, and `lsmod | grep ntsync` |

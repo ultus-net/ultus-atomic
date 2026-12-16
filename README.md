@@ -3,7 +3,7 @@
 [![ci](https://github.com/ultus-net/ultus-atomic/actions/workflows/ci.yml/badge.svg)](https://github.com/ultus-net/ultus-atomic/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Two Fedora bootc images from one tree. The desktop image is a niri and Dux Modular Shell workstation. The server image is a headless host that runs coding agents in rootless containers, backs itself up and publishes its surfaces over a tailnet.
+Two Fedora bootc images from one tree. The desktop image is an Umbriel and Noctalia workstation, with niri as a backup Wayland session. The server image is a headless host that runs coding agents in rootless containers, backs itself up and publishes its surfaces over a tailnet.
 
 Both are atomic OS images. `bootc upgrade` moves a host forward, `bootc rollback` moves it back, and a host that will not boot is reinstalled rather than repaired. Fedora signs the kernel, so Secure Boot needs no per-machine enrolment.
 
@@ -14,7 +14,7 @@ Both are atomic OS images. `bootc upgrade` moves a host forward, `bootc rollback
 | Build file | `Containerfile` | `Containerfile.server` |
 | Extra packages | `manifests/packages-desktop.txt` | `manifests/packages-server.txt` |
 | Role module | `modules/desktop/` | `modules/server/` |
-| Ships | niri, Dux Modular Shell, Dux Greeter, Ghostty, an Xfce fallback, Steam | rootless agent workloads, the Forgejo and gitout service stack, a tailnet join with one ingress mount per surface fragment, a nightly backup, an update window |
+| Ships | Umbriel, Noctalia, the Noctalia greeter, Ghostty, niri as a backup Wayland session, an Xfce fallback, Steam | rootless agent workloads, the Forgejo and gitout service stack, a tailnet join with one ingress mount per surface fragment, a nightly backup, an update window |
 | Accounts in the image | none | `agents`, uid 1000, for the workloads |
 | Image gate | `tests/verify-image.sh` | `tests/verify-image.sh --server` |
 

@@ -1,0 +1,10 @@
+# Noctalia defaults for every account. Noctalia merges each $XDG_CONFIG_DIRS
+# entry before ~/.config/noctalia, and the settings UI saves only to the state
+# directory, so a user's own config wins without touching this file.
+# https://docs.noctalia.dev/noctalia/configuration/
+
+[theme]
+mode = "dark"
+
+[bar.default]
+position = "top"

@@ -4,6 +4,8 @@ Access date: 2026-11-09.
 Research agent: OpenRouter, anthropic/claude-sonnet-5.5.
 This report condenses the agent's primary-source findings. Proposals are not runtime-verified implementations.
 
+Superseded in part by [#207](https://github.com/ultus-net/ultus-atomic/issues/207): the desktop no longer uses DMS as the colour owner, because the DMS desktop left the image. Noctalia now reads the image defaults under `/etc/xdg`.
+
 ## Conclusion
 
 Adapt Omarchy's theme workflow, not its entire manager.

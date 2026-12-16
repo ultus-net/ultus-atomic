@@ -11,19 +11,22 @@ install -d /etc/flatpak/remotes.d
 curl --retry 3 -fsSLo /etc/flatpak/remotes.d/flathub.flatpakrepo \
   https://dl.flathub.org/repo/flathub.flatpakrepo
 
-# The desktop packages come from the Dux COPRs. duxlabs/dms pulls
-# duxlabs/dux-repo, which also carries the terminal and the shell. They are
-# third-party, so they stay enabled only while this step needs them: the trap
-# below disables them on every exit, including a failed check, so no layer
-# commits with them enabled.
-dnf5 -y copr enable duxlabs/dms
-dnf5 -y copr enable duxlabs/dux-repo
+# Umbriel, its portal and the Noctalia greeter are Terra packages; Noctalia and
+# niri are Fedora packages. Terra's release package is the only thing that
+# carries the release key and the repository definition, so bootstrap it with
+# --nogpgcheck for that one transaction. Every package after it is verified
+# against the key through the repository's own gpgcheck, which is asserted
+# below. The definition is deleted again after the install, because the
+# packages are baked into the layer and no host should keep a third-party
+# repository enabled.
+dnf5 install -y --nogpgcheck \
+  --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+  terra-release terra-gpg-keys
 
 check_root=
 desktop_cleanup() {
   [[ -z ${check_root:-} ]] || rm -rf "$check_root"
-  dnf5 -y copr disable duxlabs/dms >/dev/null || true
-  dnf5 -y copr disable duxlabs/dux-repo >/dev/null || true
+  dnf5 remove -y terra-release >/dev/null || true
 }
 trap desktop_cleanup EXIT
 
@@ -33,64 +36,101 @@ source /ctx/build/manifest.sh
 # erases the free set only when the transaction allows it. The NVIDIA variant
 # installs the free set first, so install ffmpeg here in its own transaction.
 dnf5 install -y --allowerasing ffmpeg
+
+# Assert the mechanism before the packages that depend on it, because
+# --nogpgcheck covered the bootstrap transaction alone.
+terra_repo=/usr/share/dnf5/repos.d/terra.repo
+test -f "$terra_repo" || {
+  echo "the Terra repository definition did not install" >&2
+  exit 1
+}
+grep -qx 'gpgcheck=1' "$terra_repo" || {
+  echo "the Terra repository does not verify package signatures" >&2
+  exit 1
+}
 install_manifest /ctx/manifests/packages-desktop.txt
 
-# A new account gets the desktop on its first graphical login. A user preset
-# enables both units, and the image-level compositor binding keeps the shell
-# running for an account that already owns a config and skips setup. The
-# fallback session never starts the compositor.
-systemctl --global preset ultus-atomic-desktop.service ultus-atomic-dms-defaults.service
-for unit in ultus-atomic-desktop ultus-atomic-dms-defaults; do
-  test -L "/etc/systemd/user/graphical-session-pre.target.wants/${unit}.service" || {
-    echo "${unit} was not enabled for new accounts" >&2
-    exit 1
-  }
-done
-for unit in /usr/lib/systemd/user/dms.service /usr/lib/systemd/user/niri.service; do
-  test -f "$unit" || {
-    echo "missing ${unit}; the first-login binding would dangle" >&2
-    exit 1
-  }
-done
-test -L /usr/lib/systemd/user/niri.service.wants/dms.service || {
-  echo "the shell is not bound to the compositor for new accounts" >&2
+# greetd's packaged default runs agreety, which cannot reach a Wayland session.
+# Overwrite the packaged config after the install, because the module tree lands
+# before the packages and rpm would otherwise keep a stale copy beside it.
+install -D -m 0644 /usr/share/ultus-atomic/greetd/config.toml \
+  /etc/greetd/config.toml
+
+# Delete the repository definition now, and assert that no definition survives
+# and that its release key does.
+dnf5 remove -y terra-release >/dev/null
+terra_leak=$(grep -rls fyralabs /etc/yum.repos.d /usr/share/dnf5/repos.d 2>/dev/null || true)
+[[ -z $terra_leak ]] || {
+  echo "a Terra repository is still defined:"$'\n'"$terra_leak" >&2
   exit 1
 }
-test -f /usr/bin/dms || {
-  echo "the desktop CLI is missing; first-login setup would fail" >&2
+terra_key=/etc/pki/rpm-gpg/RPM-GPG-KEY-terra$(rpm -E %fedora)
+test -f "$terra_key" || {
+  echo "the Terra release key is missing; rollback signatures have no trust root" >&2
   exit 1
 }
-test -x /usr/libexec/ultus-atomic/needs-setup.sh || {
-  echo "the first-login condition script is missing or not executable" >&2
-  exit 1
-}
-unit=/usr/lib/systemd/user/ultus-atomic-desktop.service
-grep -qx 'ExecCondition=/usr/libexec/ultus-atomic/needs-setup.sh' "$unit" || {
-  echo "the first-login unit does not use the setup condition" >&2
-  exit 1
-}
-grep -qx 'ExecStartPost=/usr/bin/install -Dm0644 /dev/null %S/ultus-atomic/desktop-setup.done' "$unit" || {
-  echo "the first-login unit has no completion marker" >&2
-  exit 1
-}
-test -f /usr/share/ultus-atomic/dms/session.json || {
-  echo "the session state seed is missing" >&2
+# The bootstrap transaction is unverified, so pin the key it installs. A key
+# swapped under the repository would satisfy gpgcheck while signing packages
+# this image never chose.
+terra_fingerprint=C2AC02124AF114F086592E3C8DDE7D14C1C23D8C
+terra_key_fingerprint=$(gpg --batch --show-keys --with-colons "$terra_key" 2>/dev/null |
+  awk -F: '/^fpr:/ {print $10; exit}')
+[[ $terra_key_fingerprint == "$terra_fingerprint" ]] || {
+  echo "the Terra release key is ${terra_key_fingerprint:-unreadable}, not ${terra_fingerprint}" >&2
   exit 1
 }
 
-# The greeter picks session index 0 when it has no memory, and the desktop-file
-# order is asynchronous. Seed the compositor's session as the first login.
-for path in \
-  /usr/lib/systemd/system/ultus-atomic-greeter-defaults.service \
-  /usr/lib/systemd/system/greetd.service.wants/ultus-atomic-greeter-defaults.service \
-  /usr/share/ultus-atomic/greeter/memory.json; do
-  test -e "$path" || {
-    echo "missing ${path}; the greeter default would be undefined" >&2
+# Noctalia is a user unit bound to the compositor session. The preset enables it
+# for every account, so a login starts the shell with no write to the user's
+# home. niri stays a selectable backup session; nothing binds a shell to it.
+systemctl --global preset noctalia.service
+test -L /etc/systemd/user/umbriel-session.target.wants/noctalia.service || {
+  echo "the shell is not bound to the compositor session" >&2
+  exit 1
+}
+for unit in /usr/lib/systemd/user/noctalia.service \
+  /usr/lib/systemd/user/umbriel.service \
+  /usr/lib/systemd/user/umbriel-session.target; do
+  test -f "$unit" || {
+    echo "missing ${unit}; the session wiring would dangle" >&2
     exit 1
   }
 done
-getent passwd greeter >/dev/null || {
-  echo "the greeter account is missing; the session seed cannot be owned" >&2
+for binary in /usr/bin/noctalia /usr/bin/umbriel /usr/bin/start-umbriel \
+  /usr/bin/noctalia-greeter-session; do
+  test -x "$binary" || {
+    echo "missing ${binary}; the desktop cannot start" >&2
+    exit 1
+  }
+done
+test -f /usr/share/wayland-sessions/umbriel.desktop || {
+  echo "Umbriel ships no session entry; the greeter cannot select it" >&2
+  exit 1
+}
+
+# The image owns the session look and the greeter default as image-level
+# defaults, so no unit writes into a home directory. Both formats validate
+# against the shipped binaries before the layer is committed.
+umbriel config validate -c /etc/xdg/umbriel/config.toml >/dev/null || {
+  echo "the shipped Umbriel defaults do not validate" >&2
+  exit 1
+}
+noctalia config validate /etc/xdg/noctalia >/dev/null || {
+  echo "the shipped Noctalia defaults do not validate" >&2
+  exit 1
+}
+noctalia-greeter sessions | grep -qx 'Umbriel' || {
+  echo "the greeter does not list the Umbriel session" >&2
+  exit 1
+}
+grep -qx 'command = "noctalia-greeter-session"' /etc/greetd/config.toml || {
+  echo "the greeter configuration does not run noctalia-greeter-session" >&2
+  exit 1
+}
+# greetd's own system account runs the greeter, so the shipped PAM stack and the
+# state directory below must name the same account.
+grep -qx 'user = "greetd"' /etc/greetd/config.toml || {
+  echo "the greeter configuration does not run as the greetd account" >&2
   exit 1
 }
 
@@ -101,41 +141,44 @@ getent passwd greeter >/dev/null || {
 for group in video render input; do
   grep -q "^${group}:" /etc/group || grep "^${group}:" /usr/lib/group >> /etc/group
 done
-usermod -aG video,render,input greeter
+usermod -aG video,render,input greetd
 for group in video render input; do
-  id -nG greeter | tr ' ' '\n' | grep -qx "$group" || {
-    echo "greeter is not in the ${group} group" >&2
+  id -nG greetd | tr ' ' '\n' | grep -qx "$group" || {
+    echo "the greeter account is not in the ${group} group" >&2
     exit 1
   }
 done
 
-# Check the greeter tmpfiles rule in a scratch root, so the image keeps no
-# runtime /var content. The passwd and group copies let tmpfiles resolve owner
-# names against the scratch root.
+# Check the seed rule in a scratch root, so the image keeps no runtime /var
+# content. The passwd, group and seed copies let tmpfiles resolve owner names and
+# the copy source, both of which it reads inside the scratch root.
 check_root=$(mktemp -d)
 mkdir -p "$check_root/etc"
 cp /etc/passwd /etc/group "$check_root/etc/"
-systemd-tmpfiles --create --root="$check_root" /usr/lib/tmpfiles.d/ultus-atomic-greetd.conf || {
-  echo "greeter tmpfiles rule failed" >&2
+install -D -m 0644 /usr/share/ultus-atomic/greeter/sync.toml \
+  "$check_root/usr/share/ultus-atomic/greeter/sync.toml"
+systemd-tmpfiles --create --root="$check_root" \
+  /etc/tmpfiles.d/ultus-atomic-desktop.conf || {
+  echo "the greeter seed rule failed" >&2
   exit 1
 }
-portal_mask=$check_root/var/lib/greeter/.config/systemd/user/xdg-desktop-portal.service
-test -L "$portal_mask" || {
-  echo "greeter portal mask was not created" >&2
+seed=$check_root/var/lib/noctalia-greeter/sync.toml
+test -f "$seed" || {
+  echo "the greeter session seed was not created" >&2
   exit 1
 }
-test "$(readlink "$portal_mask")" = /dev/null || {
-  echo "greeter portal mask does not point at /dev/null" >&2
+grep -qx 'last = "Umbriel"' "$seed" || {
+  echo "the greeter session seed does not name the Umbriel session" >&2
   exit 1
 }
-test "$(stat -c %U:%G "$check_root/var/lib/greeter")" = "greeter:greeter" || {
-  echo "greeter home is not owned by greeter" >&2
+test "$(stat -c %U:%G "$check_root/var/lib/noctalia-greeter")" = "greetd:greetd" || {
+  echo "the greeter state directory is not owned by the greeter account" >&2
   exit 1
 }
 rm -rf "$check_root"
 check_root=
 
-# Enable the greeter. The package ships /etc/greetd/config.toml already
-# pointing at the greeter with the compositor; the enable helper needs a live
-# user. The exit trap then disables the COPRs.
+# Enable the greeter. The module's configuration is already installed over the
+# packaged default, and the enable helper needs a live user. The exit trap then
+# deletes the Terra definition.
 systemctl enable greetd

@@ -1,0 +1,4 @@
+# Seeded by the image so the first login opens the Umbriel session. The greeter
+# rewrites this file when the session is changed at the login screen.
+[session]
+last = "Umbriel"

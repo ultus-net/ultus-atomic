@@ -15,6 +15,12 @@
 # TEST_USER and TEST_PASSWORD must be exported to this script. Set BOOT_LOGIN=0
 # for a disk built with NO_TEST_USER=1.
 #
+# The login stage drives two logins. First it types the account and password into
+# the graphical greeter over QEMU's monitor, so the Wayland session under test is
+# the one greetd started. It then logs in on the serial console, because an
+# unprivileged account cannot read the graphical session's journal, and asserts
+# the compositor and the shell from there.
+#
 #   tests/vm/boot-smoke.sh [disk.qcow2] [boot.log]
 
 set -euo pipefail
@@ -75,7 +81,7 @@ vm_start
 dump_greeter_diagnostics() {
   echo "collecting greeter diagnostics on the serial console" >&2
   serial_write 'echo DUX_DIAG_BEGIN'
-  serial_write "ps -eo user,pid,stat,wchan:20,comm | grep -E 'greetd|dms-greeter|niri' | head -20"
+  serial_write "ps -eo user,pid,stat,wchan:20,comm | grep -E 'greetd|noctalia|umbriel|niri' | head -20"
   serial_write 'systemctl --no-pager status greetd | head -15'
   serial_write 'loginctl list-sessions --no-legend'
   serial_write 'ls -l /dev/dri'
@@ -101,7 +107,7 @@ greeter_wait=$timeout_s
 if [[ $login == 1 ]]; then
   greeter_wait=${BOOT_GREETER_GRACE:-60}
 fi
-if wait_for 'Session c[0-9]+ of User greeter' "$greeter_wait"; then
+if wait_for 'Session c[0-9]+ of User greetd' "$greeter_wait"; then
   greeter_logged=1
 elif [[ $login != 1 ]]; then
   echo "boot failed: no greeter session started" >&2
@@ -132,32 +138,55 @@ if [[ $greeter_logged == 1 ]] && grep -qE 'Stopped .*session-c[0-9]+\.scope' "$l
 fi
 
 if [[ $login == 1 ]]; then
+  # Log in at the graphical greeter. The greeter opens a user field, then a
+  # password field; the focus delay covers a slow TCG repaint between the two.
+  # A login through the greeter is the only way to prove the session entry,
+  # greetd, the compositor and the shell work together.
+  greeter_login_wait=${BOOT_GREETER_LOGIN_WAIT:-$timeout_s}
+  greeter_focus_delay=${BOOT_GREETER_FOCUS_DELAY:-10}
+  greeter_login=1
+  if ! vm_type "$test_user" || ! vm_sendkey ret; then
+    greeter_login=0
+  else
+    sleep "$greeter_focus_delay"
+    if ! vm_type "$test_password" || ! vm_sendkey ret; then
+      greeter_login=0
+    fi
+  fi
+  if ((greeter_login == 1)) &&
+     ! wait_for "New session .* of User ${test_user}" "$greeter_login_wait"; then
+    greeter_login=0
+  fi
+
   if ! serial_login; then
     tail -20 "$log" >&2 || true
     exit 1
   fi
 
+  if ((greeter_login == 0)); then
+    echo "boot failed: the greeter did not start a session for ${test_user}" >&2
+    grep -a 'New session' "$log" >&2 || true
+    dump_greeter_diagnostics
+    exit 1
+  fi
+
   serial_write 'printf "DUX_USER:%s\n" "$(id -un)"'
   serial_write 'loginctl list-sessions --no-legend | grep -q "$(id -un)" && printf "DUX_SESSION:%s\n" ok || printf "DUX_SESSION:%s\n" missing'
-  serial_write 'loginctl list-sessions --no-legend | grep -qE "^ *c[0-9]+ +[^ ]+ +greeter " && printf "DUX_GREETER_SESSION:%s\n" ok || printf "DUX_GREETER_SESSION:%s\n" missing'
+  serial_write 'loginctl list-sessions --no-legend | grep -qE "^ *c?[0-9]+ +[^ ]+ +greetd " && printf "DUX_GREETER_SESSION:%s\n" ok || printf "DUX_GREETER_SESSION:%s\n" missing'
   serial_write 'test -e /dev/dri/renderD128 && printf "DUX_RENDER:%s\n" ok || printf "DUX_RENDER:%s\n" none'
-  serial_write 'echo "DUX_GREETER_GROUPS:$(id -nG greeter | tr " " ",")"'
+  serial_write 'echo "DUX_GREETER_GROUPS:$(id -nG greetd | tr " " ",")"'
   serial_write 'echo "DUX_KARGS:$(ls /usr/lib/bootc/kargs.d/ | tr "\n" ",")"'
   serial_write 'echo "DUX_DEPLOYMENT:$(ostree admin status 2>/dev/null | head -2 | tr "\n" " ")"'
-  # Run the first-login units the way graphical-session-pre.target would, then
-  # check the provisioned files. The unit conditions skip a provisioned home.
-  serial_write 'systemctl --user start ultus-atomic-desktop.service ultus-atomic-dms-defaults.service; printf "DUX_UNITS:%s\n" "$?"'
-  serial_write 'printf "DUX_NIRI_CONFIG:%s\n" "$(test -f "$HOME/.config/niri/config.kdl" && echo ok || echo missing)"'
-  serial_write 'printf "DUX_DMS_BINDS:%s\n" "$(test -f "$HOME/.config/niri/dms/binds.kdl" && echo ok || echo missing)"'
-  serial_write 'printf "DUX_SESSION_SEED:%s\n" "$(grep -q 101418 "$HOME/.local/state/dms/session.json" 2>/dev/null && echo ok || echo missing)"'
-  serial_write 'printf "DUX_SETUP_MARKER:%s\n" "$(test -f "${XDG_STATE_HOME:-$HOME/.local/state}/ultus-atomic/desktop-setup.done" && echo ok || echo missing)"'
-  serial_write 'printf "DUX_USER_DMS_LINK:%s\n" "$(test -L "$HOME/.config/systemd/user/niri.service.wants/dms.service" && echo ok || echo missing)"'
-  serial_write 'printf "DUX_DMS_WANTED:%s\n" "$(systemctl --user show -p Wants niri.service | grep -q dms.service && echo ok || echo missing)"'
-  serial_write 'printf "DUX_PRE_WANTED:%s\n" "$(systemctl --user show -p Wants niri.service | grep -q graphical-session-pre.target && echo ok || echo missing)"'
-  serial_write 'printf "DUX_DESKTOP_ENABLED:%s\n" "$(systemctl --user is-enabled ultus-atomic-desktop.service 2>/dev/null | grep -qx enabled && echo ok || echo missing)"'
-  # The greeter cache is 0750 greeter:greeter, so the test user cannot read
-  # memory.json. Assert the seed unit's state over the system bus instead.
-  serial_write 'probe=$(systemctl show -p ConditionResult -p Result ultus-atomic-greeter-defaults.service); printf "DUX_GREETER_SEED:%s\n" "$(echo "$probe" | grep -q "ConditionResult=yes" && echo "$probe" | grep -q "Result=success" && echo ok || echo missing)"'
+  # The graphical login and this console login share one user manager, so the
+  # compositor's and the shell's units answer here. The seat0/tty1 line proves
+  # the session came from the greeter's virtual terminal, not from the serial
+  # console, and niri stays selectable as the backup session.
+  serial_write 'printf "DUX_UMBRIEL_UNIT:%s\n" "$(systemctl --user is-active umbriel.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
+  serial_write 'printf "DUX_NOCTALIA_UNIT:%s\n" "$(systemctl --user is-active noctalia.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
+  serial_write 'printf "DUX_UMBRIEL_PROC:%s\n" "$(pgrep -x umbriel >/dev/null && echo ok || echo missing)"'
+  serial_write 'printf "DUX_NOCTALIA_PROC:%s\n" "$(pgrep -x noctalia >/dev/null && echo ok || echo missing)"'
+  serial_write 'printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^ *[^ ]+ +$(id -u) +$(id -un) +seat0 +tty1$" && echo ok || echo missing)"'
+  serial_write 'printf "DUX_NIRI_BACKUP:%s\n" "$(test -f /usr/share/wayland-sessions/niri.desktop && echo ok || echo missing)"'
   serial_write 'printf "DUX_PROBE_END:%s\n" ok'
 
   if ! wait_for "DUX_USER:${test_user}" 20; then
@@ -199,14 +228,9 @@ if [[ $login == 1 ]]; then
     dump_greeter_diagnostics
     exit 1
   fi
-  if ! grep -q 'DUX_UNITS:0' "$log"; then
-    echo "first login failed: the provisioning units did not both succeed" >&2
-    grep -a 'DUX_UNITS:' "$log" >&2 || true
-    exit 1
-  fi
-  for marker in DUX_NIRI_CONFIG DUX_DMS_BINDS DUX_SESSION_SEED DUX_SETUP_MARKER DUX_USER_DMS_LINK DUX_DMS_WANTED DUX_PRE_WANTED DUX_DESKTOP_ENABLED DUX_GREETER_SEED; do
+  for marker in DUX_UMBRIEL_UNIT DUX_NOCTALIA_UNIT DUX_UMBRIEL_PROC DUX_NOCTALIA_PROC DUX_GRAPHICAL_SESSION DUX_NIRI_BACKUP; do
     if ! grep -q "${marker}:ok" "$log"; then
-      echo "first login failed: ${marker} is not ok" >&2
+      echo "session check failed: ${marker} is not ok" >&2
       grep -a "${marker}:" "$log" >&2 || true
       exit 1
     fi
@@ -223,7 +247,7 @@ if [[ $login == 1 ]]; then
       exit 1
     fi
   done
-  echo "login ok: ${test_user} authenticated on the console and owns a session"
+  echo "login ok: ${test_user} logged in at the greeter in ${test_user}'s Wayland session"
 
   # Optional: prove the dotfiles bootstrap on this image (#96). Off by default
   # and never wired into CI, because it installs Homebrew and the full Brewfile
