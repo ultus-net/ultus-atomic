@@ -1,0 +1,8 @@
+# greetd runs the Noctalia greeter. The package ships agreety, which cannot
+# reach a Wayland session, so this file replaces it.
+[terminal]
+vt = 1
+
+[default_session]
+command = "noctalia-greeter-session"
+user = "greetd"

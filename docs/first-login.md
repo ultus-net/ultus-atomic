@@ -1,19 +1,79 @@
 # First login
 
-The image never runs the Dux setup for root. On the first graphical session, `ultus-atomic-desktop.service` runs `dms setup headless --compositor niri --terminal ghostty --skip-existing` as that user. It writes only under the user's home: the niri config, the DMS binds, the Ghostty config, and the `niri.service` binding for `dms.service`. A user who already has a niri config without the DMS includes, such as a dotfiles-managed account, skips the setup.
+The image provisions no user home. Umbriel and Noctalia read the image-level
+defaults under `/etc/xdg`, so a login writes nothing to the account and has no
+setup step to run, time out, or retry.
 
-The unit records success with `${XDG_STATE_HOME:-$HOME/.local/state}/ultus-atomic/desktop-setup.done`, matching the unit's `%S`. `ExecCondition` runs the setup for a fresh home or a dms-generated config without that marker, so a failed or timed-out run retries on the next login instead of leaving a half-written home skipped forever. The marker is written only after `dms setup` exits 0.
+## The session chain
 
-The desktop retry's failure contract is retry on the next login until it succeeds. Each attempt is capped at 120 seconds, and there is no attempt limit, so a permanently failing setup costs up to 120 seconds on every login. A cap is a pre-promotion follow-up. The greeter seed's contract is retry on the next boot, described below.
+| Step | What starts it | What it does |
+|---|---|---|
+| greetd | `greetd.service` | runs `noctalia-greeter-session` on VT1 as the `greetd` system account |
+| greeter | the greeting client | lists the Wayland sessions and authenticates the account |
+| session entry | the greeter's choice | runs `Exec=start-umbriel` from `/usr/share/wayland-sessions/umbriel.desktop` |
+| compositor | `start-umbriel` | imports the session environment into the user manager and starts `umbriel.service` |
+| shell | `umbriel-session.target` | pulls in `noctalia.service` from the global user preset |
 
-`ultus-atomic-dms-defaults.service` seeds `~/.local/state/dms/session.json` with a dark DMS background, so the first session is not a blank compositor surface. Replace it with a wallpaper from the Dux library when you want the full documented look.
+`start-umbriel` starts the compositor through the user's systemd manager, so the
+compositor and the shell are units the operator can inspect with
+`systemctl --user` rather than children of the greeter. `noctalia.service` is
+enabled for every account by
+`modules/desktop/usr/lib/systemd/user-preset/01-ultus-atomic.preset`. Both units
+refuse root and the `greetd` account, so the shell never starts inside the
+greeter session.
 
-Both units are enabled through `modules/desktop/usr/lib/systemd/user-preset/01-ultus-atomic.preset`, which the desktop module's build step applies with `systemctl --global preset` at build time. `dms.service` is not globally enabled: `modules/desktop/usr/lib/systemd/user/niri.service.wants/dms.service` binds it to the niri session, so the shell starts for every niri login, including an account that already owns a niri config and skips the setup. The Xfce fallback never starts `niri.service`, so it never starts the Wayland shell. Both units skip root and the greeter account.
+niri stays a selectable Wayland session as the escape hatch. The preset binds
+Noctalia to the Umbriel session only, so niri starts without the shell. niri is
+the compositor fallback, not a second configured desktop. The Xfce X11 fallback
+is gone.
 
-The greeter keeps the upstream `dms-greeter --command niri` config. Do not copy Zirconium's `[general] service = "greetd-spawn"` stanza: Fedora's greetd 0.10.3 does not ship a `greetd-spawn` binary.
+## The look
 
-The greeter picks session index 0 when it has no memory, and the desktop files load in asynchronous order. `ultus-atomic-greeter-defaults.service` runs before `greetd.service` and seeds `/var/cache/dms-greeter/.local/state/memory.json` with `lastSessionDesktopId: "niri.desktop"`, so a fresh install always opens niri. A session remembered from a previous login still wins, and any existing file, including an empty one, is left alone; delete it to re-seed.
+`/etc/xdg/umbriel/config.toml` and `/etc/xdg/noctalia/10-ultus.toml` carry the
+image defaults. Both programs read `$XDG_CONFIG_HOME` first and then every
+`$XDG_CONFIG_DIRS` entry, so a user's own configuration wins without the image
+ever writing into the account. `Mod+Return` opens Ghostty and `Mod+E` opens
+Luciole.
 
-The seed is a `Wants=` dependency, not `Requires=`, so a failed seed does not block the login. Its failure contract is retry on the next boot with the result visible in the unit journal; greetd then falls back to the first session it loads, which may be the Xfce fallback. Check `systemctl status ultus-atomic-greeter-defaults.service` after a first boot.
+Luciole is the default file manager: `/etc/xdg/mimeapps.list` maps
+`inode/directory` to it, and the portal configuration prefers Luciole for file
+picks. Noctalia runs the polkit agent with its prompt floating at the centre of
+the screen; the image no longer ships `xfce-polkit`.
 
-A real install creates the operator account itself, either in the installer or with `useradd -m`. The image never ships a login account or a password.
+## The greeter
+
+greetd runs `noctalia-greeter-session` as the `greetd` account, which the greetd
+package already creates. The build adds that account to the `video`, `render`,
+and `input` groups, because the greeter is a Wayland compositor that needs the
+render node and the input devices.
+
+The greeter records the last-used session in
+`/var/lib/noctalia-greeter/sync.toml`. The module ships
+`/usr/share/ultus-atomic/greeter/sync.toml`, and the build also writes it over
+the template the greeter package bakes at that path, so a fresh install opens
+the Umbriel session. A tmpfiles rule installs the same seed as `greetd:greetd`
+when the file is missing, so a reset `/var` is seeded too. The rule only creates
+a missing file, so a session chosen at the login screen survives the next boot.
+The build also appends a local SELinux rule mapping `/var/lib/noctalia-greeter`
+to `xdm_var_lib_t`, because the greeter runs as `xdm_t` and the base policy has
+no rule for that path; without the map, SELinux denies the greeter's rewrite and
+a chosen session cannot be saved. The rule goes into the base image's
+`file_contexts.local` rather than the module tree, so the headless image keeps
+the untouched base file.
+
+The seed's failure contract is retry on the next boot, because tmpfiles is
+idempotent and the rule runs before greetd. A failed greeter start is visible in
+`systemctl status greetd` and in the greeter's journal.
+
+## The keyring
+
+`/etc/pam.d/greetd` carries optional lines for `pam_oo7` and
+`pam_gnome_keyring`, and the image installs both modules (`pam_oo7` and
+`gnome-keyring-pam`). At login PAM stashes the account password and starts the
+keyring daemons with it, so the first login creates the Login keyring with that
+same password and later logins unlock it. No keyring setup dialog appears. If
+the unlock fails, the keyring daemon's journal line is the evidence and the
+next login retries with the password PAM received.
+
+A real install creates the operator account itself, either in the installer or
+with `useradd -m`. The image never ships a login account or a password.

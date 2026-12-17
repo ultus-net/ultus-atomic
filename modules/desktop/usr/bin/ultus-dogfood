@@ -187,7 +187,7 @@ fi
 
 # The graphical session is optional here: the operator may run this over SSH.
 if (( EUID != 0 )) && [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
-  for unit in niri.service dms.service; do
+  for unit in umbriel.service noctalia.service; do
     if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
       info "user unit $unit active"
     else

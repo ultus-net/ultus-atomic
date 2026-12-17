@@ -21,6 +21,7 @@
 #   QEMU_SNAPSHOT   1 (default) discards the guest's writes on exit
 #   QEMU_NO_REBOOT  1 (default) stops QEMU when the guest reboots
 #   VNC_DISPLAY     the loopback VNC display, default 1
+#   QEMU_MONITOR_PORT the loopback human monitor, default 4446
 
 # Initialised here so a caller that appends to it works under `set -u`.
 qemu_extra_drives=()
@@ -119,6 +120,11 @@ vm_start() {
   qemu+=(-drive "file=$disk,if=virtio,format=qcow2")
   qemu+=(-nic "user,model=virtio-net-pci")
   qemu+=("${display_args[@]}")
+  # The human monitor on loopback is how a test types into a graphical greeter:
+  # sendkey injects into the emulated keyboard, and the guest's libinput delivers
+  # it to the focused Wayland client.
+  monitor_port=${QEMU_MONITOR_PORT:-4446}
+  qemu+=(-monitor "tcp:127.0.0.1:${monitor_port},server,nowait")
   qemu+=(-serial "pipe:$run_dir/serial")
   # -no-reboot turns a guest reboot into a QEMU exit. A test that reboots the
   # guest clears it so the second boot happens in the same run.
@@ -179,6 +185,39 @@ wait_for() {
 
 serial_write() {
   printf '%s\n' "$1" >&7
+}
+
+# Send one key press to the guest's emulated keyboard through the human monitor.
+# Each command opens its own loopback connection, so a failed monitor fails the
+# step instead of hanging. sendkey takes QEMU key names: a letter, a digit, or a
+# named key such as ret, minus, or dot.
+vm_sendkey() {
+  local key
+  for key in "$@"; do
+    printf 'sendkey %s\n' "$key" >"/dev/tcp/127.0.0.1/${monitor_port}" || {
+      echo "the QEMU monitor did not accept sendkey ${key} on port ${monitor_port}" >&2
+      return 1
+    }
+    sleep "${QEMU_KEY_DELAY:-0.4}"
+  done
+}
+
+# Type a string of letters, digits, hyphens, and dots, one key at a time.
+vm_type() {
+  local text=$1 index char key
+  for ((index = 0; index < ${#text}; index++)); do
+    char=${text:index:1}
+    case $char in
+      [a-z0-9]) key=$char ;;
+      -) key='minus' ;;
+      .) key='dot' ;;
+      *)
+        echo "vm_type cannot type '${char}'" >&2
+        return 1
+        ;;
+    esac
+    vm_sendkey "$key" || return 1
+  done
 }
 
 serial_login() {

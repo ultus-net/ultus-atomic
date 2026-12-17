@@ -845,7 +845,7 @@ fi
 # a swap.
 desktop_manifest=$repo_root/manifests/packages-desktop.txt
 desktop_overlay=$repo_root/modules/desktop
-desktop_names='dms|dms-greeter|niri|ghostty|quickshell|matugen|dux-search|dux-calendar|dux-files'
+desktop_names='umbriel|noctalia|noctalia-greeter|xdg-desktop-portal-umbriel|niri|ghostty|luciole|dms|dms-greeter|quickshell|matugen|dux-search|dux-calendar|dux-files'
 leaks=
 if [[ ! -f $desktop_manifest ]] || [[ ! -d $desktop_overlay ]]; then
   echo "FAIL the desktop module needs both manifests/packages-desktop.txt and modules/desktop/" >&2
@@ -877,44 +877,49 @@ else
   fi
 fi
 
-# First-login setup keeps its safety contract: no unit runs as root or as the
-# greeter, every one is ordered into the session, and the setup unit is bounded,
-# gated on a condition script, and marks completion so a retry cannot redo it.
+# Session wiring keeps its safety contract: no image-owned unit runs as root or
+# as the greeter account, every one is ordered into the session, and the unit the
+# preset enables installs into a session target. The image provisions no home on
+# first login any more: the compositor and the shell read /etc/xdg defaults, so
+# there is no setup condition, timeout or completion marker to retry.
 module_units=$(find "$desktop_overlay/usr/lib/systemd" -type f -name '*.service' -path '*/user/*' 2>/dev/null || true)
+greeter_user=$(sed -n 's/^user[[:space:]]*=[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
+  "$desktop_overlay/usr/share/ultus-atomic/greetd/config.toml" | head -1)
 if [[ -z $module_units ]]; then
   echo "FAIL the desktop module ships no user unit" >&2
+  failures=$((failures + 1))
+elif [[ -z $greeter_user ]]; then
+  echo "FAIL the greeter configuration names no account" >&2
   failures=$((failures + 1))
 else
   unit_failures=0
   for unit in $module_units; do
-    for line in 'ConditionUser=!root' 'ConditionUser=!greeter' 'Before='; do
+    for line in 'ConditionUser=!root' "ConditionUser=!${greeter_user}" 'Before='; do
       grep -q "^${line}" "$unit" || {
         echo "FAIL ${unit#"$repo_root"/} does not carry ${line}" >&2
         unit_failures=1
       }
     done
   done
-  setup_unit=$(grep -l '^ExecCondition=' $module_units 2>/dev/null | head -1 || true)
-  if [[ -z $setup_unit ]]; then
-    echo "FAIL no desktop user unit gates first-login setup on a condition script" >&2
+  if grep -l '^ExecCondition=' $module_units >&2; then
+    echo "FAIL a desktop user unit still gates first-login setup on a condition" >&2
     unit_failures=1
-  else
-    condition=$(sed -n 's/^ExecCondition=//p' "$setup_unit" | head -1)
-    grep -q '^TimeoutStartSec=' "$setup_unit" || {
-      echo "FAIL ${setup_unit#"$repo_root"/} has no start timeout" >&2
-      unit_failures=1
-    }
-    grep -q '^ExecStartPost=' "$setup_unit" || {
-      echo "FAIL ${setup_unit#"$repo_root"/} writes no completion marker" >&2
-      unit_failures=1
-    }
-    [[ -n $condition && -x $desktop_overlay$condition ]] || {
-      echo "FAIL the first-login condition script '${condition}' is missing or not executable in the module" >&2
-      unit_failures=1
-    }
   fi
+  preset=$desktop_overlay/usr/lib/systemd/user-preset/01-ultus-atomic.preset
+  enabled_units=$(awk '$1 == "enable" { print $2 }' "$preset" 2>/dev/null || true)
+  if [[ -z $enabled_units ]]; then
+    echo "FAIL the desktop preset enables no user unit" >&2
+    unit_failures=1
+  fi
+  for unit in $enabled_units; do
+    unit_file=$desktop_overlay/usr/lib/systemd/user/$unit
+    if [[ ! -f $unit_file ]] || ! grep -q '^WantedBy=.*\.target$' "$unit_file"; then
+      echo "FAIL ${unit} is enabled but installs into no session target" >&2
+      unit_failures=1
+    fi
+  done
   if ((unit_failures == 0)); then
-    echo "ok   the desktop units refuse root and the greeter, are ordered, and bound first-login setup"
+    echo "ok   the desktop units refuse root and the greeter, are ordered, and install into a session target"
   else
     failures=$((failures + 1))
   fi
@@ -1039,22 +1044,101 @@ else
   fi
 fi
 
-# The greeter seeds a session choice before greetd starts, and a seeded file is
-# JSON the greeter can read.
-all_module_units=$(find "$desktop_overlay/usr/lib/systemd" -type f -name '*.service' 2>/dev/null || true)
-greeter_unit=$(grep -l '^Before=greetd.service' $all_module_units 2>/dev/null | head -1 || true)
-seed=$(find "$desktop_overlay" -name 'memory.json' -print -quit 2>/dev/null || true)
-if [[ -z $greeter_unit ]]; then
-  echo "FAIL no desktop unit seeds the greeter before it starts" >&2
+# The greeter reads its last-used session from sync.toml under the greetd
+# account. A tmpfiles rule seeds the file at boot, so a fresh install opens the
+# compositor session instead of the greeter's first-listed entry. The rule must
+# not overwrite an existing file, or a session chosen at the login screen would
+# be reverted on the next boot.
+seed=$desktop_overlay/usr/share/ultus-atomic/greeter/sync.toml
+tmpfiles=$desktop_overlay/etc/tmpfiles.d/ultus-atomic-desktop.conf
+fcontext=$desktop_overlay/etc/selinux/targeted/contexts/files/file_contexts.local
+desktop_build=$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh
+if [[ -e $fcontext ]]; then
+  echo "FAIL the desktop module overlays the base file_contexts.local, so the headless gate sees a desktop path" >&2
   failures=$((failures + 1))
-elif [[ -z $seed ]] || ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$seed" 2>/dev/null; then
-  echo "FAIL the greeter seed is missing or is not JSON" >&2
+elif [[ ! -f $seed ]] || ! grep -qx 'last = "Umbriel"' "$seed"; then
+  echo "FAIL the greeter seed names no last session" >&2
   failures=$((failures + 1))
-elif ! grep -q 'Session' "$seed"; then
-  echo "FAIL the greeter seed names no session" >&2
+elif ! grep -qE "^C /var/lib/noctalia-greeter/sync.toml 0640 ${greeter_user} ${greeter_user} - " "$tmpfiles"; then
+  echo "FAIL the tmpfiles rule does not install the greeter seed as ${greeter_user} without overwriting it" >&2
+  failures=$((failures + 1))
+elif ! grep -qE '^Z /var/lib/noctalia-greeter ' "$tmpfiles"; then
+  echo "FAIL the tmpfiles rule does not relabel the greeter state on boot" >&2
+  failures=$((failures + 1))
+elif ! grep -qF "fcontext_rule='/var/lib/noctalia-greeter(/.*)?'" "$desktop_build" ||
+     ! grep -qF "fcontext_type='system_u:object_r:xdm_var_lib_t:s0'" "$desktop_build"; then
+  echo "FAIL the greeter state is not mapped to a type the greeter can write" >&2
   failures=$((failures + 1))
 else
-  echo "ok   the greeter seed is JSON and pins a session name"
+  echo "ok   the greeter seed pins the Umbriel session and a writable label for the greetd account"
+fi
+
+# greetd's PAM stack stashes the login password for the keyring daemons, but the
+# PAM modules live in separate Fedora packages. Listing only gnome-keyring left
+# every pam_* line optional and skipped, so oo7 prompted for a new keyring
+# password on first login instead of creating one with the account password.
+pam_stack=$desktop_overlay/etc/pam.d/greetd
+desktop_manifest=$repo_root/manifests/packages-desktop.txt
+if ! grep -qx 'gnome-keyring-pam' "$desktop_manifest" ||
+   ! grep -qx 'pam_oo7' "$desktop_manifest" ||
+   ! grep -qE '^-auth[[:space:]]+optional[[:space:]]+pam_oo7\.so$' "$pam_stack" ||
+   ! grep -qE '^-session[[:space:]]+optional[[:space:]]+pam_oo7\.so auto_start$' "$pam_stack" ||
+   ! grep -qE '^-auth[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so$' "$pam_stack" ||
+   ! grep -qE '^-session[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so auto_start$' "$pam_stack"; then
+  echo "FAIL the greetd PAM stack's keyring modules are not both packaged and wired" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the greetd PAM stack ships and wires the oo7 and gnome-keyring modules"
+fi
+
+# Luciole is the default file manager and portal file picker, the Umbriel
+# defaults open Ghostty and Luciole, and Noctalia provides the polkit agent. The
+# retired Xfce X11 fallback and xfce-polkit stay out of the manifest.
+umbriel_defaults=$desktop_overlay/etc/xdg/umbriel/config.toml
+noctalia_defaults=$desktop_overlay/etc/xdg/noctalia/10-ultus.toml
+niri_portals=$desktop_overlay/etc/xdg-desktop-portal/niri-portals.conf
+mimeapps=$desktop_overlay/etc/xdg/mimeapps.list
+desktop_failures=0
+if ! grep -qx 'luciole' "$desktop_manifest"; then
+  echo "FAIL packages-desktop.txt does not install luciole" >&2
+  desktop_failures=1
+fi
+for retired in xfce-polkit xfce4-session xfwm4 xfce4-panel xfce4-screensaver \
+  xfce4-power-manager xfce4-notifyd xorg-x11-server-Xorg xinit; do
+  if grep -qx "$retired" "$desktop_manifest"; then
+    echo "FAIL packages-desktop.txt still installs the retired Xfce or X11 package ${retired}" >&2
+    desktop_failures=1
+  fi
+done
+if ! grep -qxF '"Mod+Return" = { action = "spawn ghostty", repeat = false }' "$umbriel_defaults" ||
+   ! grep -qxF '"Mod+E" = { action = "spawn luciole", repeat = false }' "$umbriel_defaults"; then
+  echo "FAIL the Umbriel defaults do not bind Ghostty and Luciole" >&2
+  desktop_failures=1
+fi
+if ! grep -qx 'polkit_agent = true' "$noctalia_defaults" ||
+   ! grep -qx 'polkit_placement = "floating"' "$noctalia_defaults" ||
+   ! grep -qx 'polkit_position = "center"' "$noctalia_defaults"; then
+  echo "FAIL the Noctalia defaults do not enable the floating centered polkit agent" >&2
+  desktop_failures=1
+fi
+if [[ ! -f $mimeapps ]] ||
+   ! grep -qx 'inode/directory=dev.noctalia.luciole.desktop;' "$mimeapps"; then
+  echo "FAIL /etc/xdg/mimeapps.list does not make Luciole the default file manager" >&2
+  desktop_failures=1
+fi
+if ! grep -qx 'org.freedesktop.impl.portal.FileChooser=luciole;gtk' "$niri_portals"; then
+  echo "FAIL the niri portal override does not prefer Luciole for file picks" >&2
+  desktop_failures=1
+fi
+if ! grep -qF 'FileChooser=luciole;gtk' "$desktop_build" ||
+   ! grep -qF 'inode/directory=dev.noctalia.luciole.desktop;' "$desktop_build"; then
+  echo "FAIL the desktop build step does not assert the Luciole portal and file-manager defaults" >&2
+  desktop_failures=1
+fi
+if ((desktop_failures == 0)); then
+  echo "ok   Luciole is the default file manager and portal picker, Noctalia owns polkit, and Xfce is gone"
+else
+  failures=$((failures + 1))
 fi
 
 # The identity token this branch retired. Every check below reads it from this
@@ -1100,56 +1184,17 @@ else
   echo "ok   docs/desktop.md names the two paths a desktop swap replaces"
 fi
 
-# The first-login condition decides retry vs skip. Run the real script against
-# one fixture per case so a change in its logic is visible without a VM.
-condition=$repo_root/modules/desktop/usr/libexec/ultus-atomic/needs-setup.sh
-if ! grep -qF '${XDG_STATE_HOME:-$HOME/.local/state}' "$condition"; then
-  echo "FAIL needs-setup.sh does not match the unit's %S marker path" >&2
+# The swap deletes the first-login provisioning model. Nothing in the module may
+# gate a setup on a condition, write a completion marker, or call a setup helper:
+# the compositor and the shell read the image-level defaults under /etc/xdg, so a
+# first login has nothing to run and nothing to retry.
+provisioning=$(grep -rln 'desktop-setup.done\|needs-setup.sh' "$desktop_overlay" 2>/dev/null || true)
+if [[ -n $provisioning ]]; then
+  echo "FAIL the module still provisions a user home on first login:" >&2
+  printf '%s\n' "$provisioning" >&2
   failures=$((failures + 1))
-fi
-cond_root=$(mktemp -d)
-trap 'rm -rf "$cond_root"' EXIT
-mkdir -p "$cond_root/fresh" \
-  "$cond_root/partial/.config/niri" \
-  "$cond_root/user/.config/niri" \
-  "$cond_root/done/.config/niri" "$cond_root/done/.local/state/ultus-atomic" \
-  "$cond_root/reset/.local/state/ultus-atomic" \
-  "$cond_root/xdgstate/.config/niri" "$cond_root/xdgstate-state/ultus-atomic"
-# Copied from ~/.config/niri/config.kdl after `dms setup headless` in image
-# 3e886bc33a30; see docs/research/2026-11-10-dms-first-login.md.
-printf 'include optional=true "dms/colors.kdl"\n' >"$cond_root/partial/.config/niri/config.kdl"
-printf '// user config\n' >"$cond_root/user/.config/niri/config.kdl"
-printf 'include optional=true "dms/colors.kdl"\n' >"$cond_root/done/.config/niri/config.kdl"
-printf 'include optional=true "dms/colors.kdl"\n' >"$cond_root/xdgstate/.config/niri/config.kdl"
-: >"$cond_root/done/.local/state/ultus-atomic/desktop-setup.done"
-: >"$cond_root/reset/.local/state/ultus-atomic/desktop-setup.done"
-: >"$cond_root/xdgstate-state/ultus-atomic/desktop-setup.done"
-condition_failed=0
-for spec in fresh:run partial:run user:skip done:skip reset:run xdgstate:skip; do
-  name=${spec%%:*}
-  expected=${spec##*:}
-  env_args=("HOME=$cond_root/$name")
-  if [[ $name == xdgstate ]]; then
-    env_args+=("XDG_STATE_HOME=$cond_root/xdgstate-state")
-  else
-    # Empty means unset for the ${XDG_STATE_HOME:-...} default.
-    env_args+=("XDG_STATE_HOME=")
-  fi
-  # Exit 0 means run, 1 means skip. A crash is neither and must fail the test.
-  if env "${env_args[@]}" "$condition"; then status=0; else status=$?; fi
-  case $status in
-    0) got=run ;;
-    1) got=skip ;;
-    *) got="exit-${status}" ;;
-  esac
-  if [[ $got != "$expected" ]]; then
-    echo "FAIL setup condition ${name}: expected ${expected}, got ${got}" >&2
-    failures=$((failures + 1))
-    condition_failed=1
-  fi
-done
-if ((condition_failed == 0)); then
-  echo "ok   the first-login condition retries partial setups and skips user configs"
+else
+  echo "ok   the module provisions no user home on first login"
 fi
 
 # A regression here is silent: waiting on the echoed command instead of the
@@ -1183,25 +1228,26 @@ if ! grep -qF 'wait_for "DUX_USER:${test_user}"' "$boot_smoke" ||
       msg && /return 1/ { ret = 1 }
       END { exit !(wait && msg && ret) }
     ' "$qemu_lib" ||
-   ! grep -qF 'DUX_SETUP_MARKER' "$boot_smoke" ||
+   ! grep -qF 'DUX_NOCTALIA_UNIT' "$boot_smoke" ||
    grep -qE 'wait_for "\$\{test_user\}@" [0-9]+ \|\| true' "$qemu_lib" ||
    grep -qF "wait_for 'DUX_DIAG_END'" "$boot_smoke" ||
    grep -qF "wait_for 'DUX_PROBE_END'" "$boot_smoke"; then
   echo "FAIL boot-smoke waits on an echoed marker instead of printf output" >&2
   failures=$((failures + 1))
-elif ! grep -qF 'readlink "$portal_mask"' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
-     ! grep -qF '= /dev/null' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
-     ! grep -qF "trap desktop_cleanup EXIT" "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
-     ! grep -qF 'copr disable duxlabs/dms' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
+elif ! grep -qF -- "--repofrompath 'terra,https://repos.fyralabs.com/terra\$releasever'" "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
+     ! grep -qF 'gpgcheck=1' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
+     ! grep -qF 'terra_fingerprint=C2AC02124AF114F086592E3C8DDE7D14C1C23D8C' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
+     ! grep -qF -- 'gpg --homedir "$terra_gnupg"' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
+     ! grep -qF 'dnf5 remove -y terra-release' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF 'cannot read ${path}' "$repo_root/build/manifest.sh" ||
      ! grep -qF 'install_manifest "$manifest"' "$common" ||
      ! grep -qF 'install_manifest /ctx/manifests/packages-desktop.txt' "$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh" ||
      ! grep -qF '/usr/libexec/ultus-atomic/build.d/*.sh' "$common" ||
      grep -qF 'packages-common.txt || true' "$common"; then
-  echo "FAIL the greeter mask, the manifest reader or a manifest install does not fail closed" >&2
+  echo "FAIL the Terra pin, its key read, the manifest reader or a manifest install does not fail closed" >&2
   failures=$((failures + 1))
 else
-  echo "ok   the greeter mask and both manifest installs fail closed"
+  echo "ok   the Terra repo pin, its homedir key read and both manifest installs fail closed"
 fi
 
 # boot-smoke.sh gained an opt-in POST_LOGIN_CMD hook for automated post-login
@@ -1260,6 +1306,7 @@ fi
 # lines and a marker inside a kernel message are not counted. Both matchers must
 # call the helper.
 server_boot=$repo_root/tests/vm/boot-smoke-server.sh
+cond_root=$(mktemp -d)
 split_log=$cond_root/console-split.log
 adjacent_log=$cond_root/console-adjacent.log
 kernel_log=$cond_root/console-kernel.log
@@ -1325,6 +1372,21 @@ else
   echo "ok   the server boot test reaches an unlabelled data disk and CI builds one"
 fi
 
+# The throwaway test disk's account is not the retired Dux identity. All three
+# QEMU harnesses default to one account so the docs, CI and local dogfood agree.
+account_defaults_ok=1
+for qemu_script in "$repo_root/tests/vm/make-disk.sh" "$repo_root/tests/vm/boot-smoke.sh" "$server_boot"; do
+  if ! grep -qxF 'test_user=${TEST_USER:-ultus}' "$qemu_script" ||
+     ! grep -qxF 'test_password=${TEST_PASSWORD:-ultus-test}' "$qemu_script"; then
+    echo "FAIL ${qemu_script#"$repo_root"/} does not default the test account to ultus/ultus-test" >&2
+    failures=$((failures + 1))
+    account_defaults_ok=0
+  fi
+done
+if ((account_defaults_ok)); then
+  echo "ok   the QEMU harnesses default the test account to ultus/ultus-test"
+fi
+
 # The serial console is a test-only karg (#39): in the overlay it puts a serial
 # getty on hardware with no serial port. make-disk.sh appends it on the test
 # disk, through the same [customizations.kernel] line as the device timeout.
@@ -1343,6 +1405,22 @@ elif ! awk '
   failures=$((failures + 1))
 else
   echo "ok   the serial console karg comes from the test disk only"
+fi
+
+# bootc-image-builder defaults the qcow2 root to twice the container image,
+# about 11 GiB, which first-boot Flatpaks, Homebrew, npm and browser profiles
+# fill until journald and user processes fail. Size the test disk like the
+# documented to-disk install, and assert the running root in boot-smoke so a
+# dropped or ignored customization reds.
+if ! grep -qF "echo '[[customizations.filesystem]]'" "$make_disk" ||
+   ! grep -qF "echo 'mountpoint = \"/\"'" "$make_disk" ||
+   ! grep -qF "echo 'minsize = \"40 GiB\"'" "$make_disk" ||
+   ! grep -qF 'DUX_ROOT_SIZE' "$boot_smoke" ||
+   ! grep -qF 'DUX_NIRI_BACKUP DUX_LUCIOLE DUX_ROOT_SIZE' "$boot_smoke"; then
+  echo "FAIL the test disk does not size its root for first-boot data and browser profiles" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the test disk asks for a 40 GiB root and boot-smoke asserts at least 30 GiB"
 fi
 
 # The image ships dnf5, and the pinned base's /etc/dnf/dnf.conf carries only a
