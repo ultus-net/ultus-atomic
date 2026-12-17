@@ -79,17 +79,22 @@ trap 'rm -rf "$config_dir"' EXIT
     echo '[[customizations.user]]'
     printf 'name = "%s"\n' "$test_user"
     printf 'password = "%s"\n' "$test_password"
+    # The boot test reads the greeter's journal to diagnose a failed login, and
+    # an unprivileged account cannot. The server probes also need wheel. Both
+    # groups land on the throwaway disk only; the image ships no account.
     if [[ $server_disk == 1 ]]; then
-      echo 'groups = ["wheel"]'
+      echo 'groups = ["wheel", "systemd-journal"]'
+    else
+      echo 'groups = ["systemd-journal"]'
     fi
   fi
 } >"$config_dir/config.toml"
 config_args=(-v "$config_dir/config.toml:/config.toml:ro")
 if ((with_test_user)); then
   if [[ $server_disk == 1 ]]; then
-    echo "test account: $test_user (wheel, for the server probes)" >&2
+    echo "test account: $test_user (wheel and systemd-journal, for the server probes)" >&2
   else
-    echo "test account: $test_user (no admin groups)" >&2
+    echo "test account: $test_user (systemd-journal, no admin groups)" >&2
   fi
 fi
 

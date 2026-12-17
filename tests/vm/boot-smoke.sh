@@ -17,9 +17,8 @@
 #
 # The login stage drives two logins. First it types the account and password into
 # the graphical greeter over QEMU's monitor, so the Wayland session under test is
-# the one greetd started. It then logs in on the serial console, because an
-# unprivileged account cannot read the graphical session's journal, and asserts
-# the compositor and the shell from there.
+# the one greetd started. It then logs in on the serial console and asserts the
+# compositor and the shell from the account's own user manager.
 #
 #   tests/vm/boot-smoke.sh [disk.qcow2] [boot.log]
 
@@ -77,13 +76,18 @@ vm_start
 # A hosted TCG boot can stop printing to the serial console while the system
 # keeps working. The log line is the fast signal; the live session is the
 # primary signal and logind reports it after login. These probes run once a
-# shell exists, and the journal stays unreadable to the test account.
+# shell exists; make-disk puts the test account in systemd-journal so the
+# journal commands answer.
 dump_greeter_diagnostics() {
   echo "collecting greeter diagnostics on the serial console" >&2
   serial_write 'echo DUX_DIAG_BEGIN'
-  serial_write "ps -eo user,pid,stat,wchan:20,comm | grep -E 'greetd|noctalia|umbriel|niri' | head -20"
+  serial_write "ps -eo user,pid,ppid,stat,wchan:20,comm | grep -E 'greetd|noctalia|umbriel|niri' | head -20"
   serial_write 'systemctl --no-pager status greetd | head -15'
+  serial_write 'journalctl -b -u greetd --no-pager 2>&1 | tail -20'
+  serial_write 'journalctl -b -u systemd-logind --no-pager 2>&1 | tail -20'
   serial_write 'loginctl list-sessions --no-legend'
+  serial_write "loginctl show-user ${test_user} -p Linger -p State -p Sessions"
+  serial_write 'ps -eo pid,ppid,user,sid,tty,comm --forest | head -25'
   serial_write 'ls -l /dev/dri'
   serial_write 'systemctl --failed --no-pager'
   serial_write 'printf "DUX_DIAG_END:%s\n" ok'
@@ -163,10 +167,13 @@ if [[ $login == 1 ]]; then
 
   # The greeter session's proof is logind, not a console message: this base does
   # not print logind's "New session" line to the serial console. Poll for the
-  # test account on the greeter's seat and VT after the credentials were typed.
-  graphical_probe='printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^ *[^ ]+ +$(id -u) +$(id -un) +seat0 +tty1$" && echo ok || echo missing)"'
+  # test account's session on the greeter's seat and VT after the credentials
+  # were typed. Columns are id, uid, user, seat, leader, class, tty, idle, since,
+  # so the leader and class sit between the seat and the tty.
+  graphical_probe='printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^[^ ]+ +$(id -u) +$(id -un) +seat0 +[0-9]+ +user +tty1( |$)" && echo ok || echo missing)"'
   graphical_ok=0
-  for ((attempt = 0; attempt < greeter_login_wait / 5; attempt++)); do
+  poll_deadline=$((SECONDS + (greeter_login_wait < 120 ? greeter_login_wait : 120)))
+  while ((SECONDS < poll_deadline)); do
     serial_write "$graphical_probe"
     if wait_for 'DUX_GRAPHICAL_SESSION:ok' 5; then
       graphical_ok=1
@@ -182,10 +189,13 @@ if [[ $login == 1 ]]; then
 
   serial_write 'printf "DUX_USER:%s\n" "$(id -un)"'
   serial_write 'loginctl list-sessions --no-legend | grep -q "$(id -un)" && printf "DUX_SESSION:%s\n" ok || printf "DUX_SESSION:%s\n" missing'
-  serial_write 'loginctl list-sessions --no-legend | grep -qE "^ *c?[0-9]+ +[^ ]+ +greetd " && printf "DUX_GREETER_SESSION:%s\n" ok || printf "DUX_GREETER_SESSION:%s\n" missing'
   serial_write 'test -e /dev/dri/renderD128 && printf "DUX_RENDER:%s\n" ok || printf "DUX_RENDER:%s\n" none'
   serial_write 'echo "DUX_GREETER_GROUPS:$(id -nG greetd | tr " " ",")"'
-  serial_write 'printf "DUX_GREETER_LABEL:%s\n" "$(ls -Zd /var/lib/noctalia-greeter/sync.toml 2>/dev/null | awk "{print \$1}")"'
+  # The state directory is 0750 greetd, so the test account can read the
+  # directory's own context but cannot look up the seed inside it. The tmpfiles
+  # Z rule relabels the whole tree from the same fcontext.local rule the build
+  # asserts for sync.toml, so the directory context proves the relabel ran.
+  serial_write 'printf "DUX_GREETER_LABEL:%s\n" "$(stat -c %C /var/lib/noctalia-greeter 2>/dev/null)"'
   serial_write 'echo "DUX_KARGS:$(ls /usr/lib/bootc/kargs.d/ | tr "\n" ",")"'
   serial_write 'echo "DUX_DEPLOYMENT:$(ostree admin status 2>/dev/null | head -2 | tr "\n" " ")"'
   # The graphical login and this console login share one user manager, so the
@@ -233,12 +243,9 @@ if [[ $login == 1 ]]; then
     echo "login failed: loginctl does not list ${test_user}" >&2
     exit 1
   fi
-  if ! grep -q 'DUX_GREETER_SESSION:ok' "$log"; then
-    echo "boot failed: loginctl does not list a greeter session" >&2
-    grep -a 'DUX_GREETER_SESSION:' "$log" >&2 || true
-    dump_greeter_diagnostics
-    exit 1
-  fi
+  # greetd ends its own greeter session once the login succeeds, so the greeter
+  # is asserted at boot (the session-c1 scope line) and the post-login proof of
+  # the greeter path is the seat0/tty1 user session in DUX_GRAPHICAL_SESSION.
   for marker in DUX_UMBRIEL_UNIT DUX_NOCTALIA_UNIT DUX_UMBRIEL_PROC DUX_NOCTALIA_PROC DUX_GRAPHICAL_SESSION DUX_NIRI_BACKUP; do
     if ! grep -q "${marker}:ok" "$log"; then
       echo "session check failed: ${marker} is not ok" >&2
