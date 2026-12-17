@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Append the greeter's SELinux mapping in `50-desktop.sh` instead of shipping `/etc/selinux/targeted/contexts/files/file_contexts.local` in `modules/desktop/` (#207). The Fedora base already carries that file (empty), so the headless CI build without the desktop module still had the path and failed `tests/verify-headless.sh`; the build now appends the `xdm_var_lib_t` rule to the base file, and `tests/test-static.sh` rejects a module overlay at that path while pinning the appended rule.
+
 - Unlock the keyring with the login password (#207). `/etc/pam.d/greetd` already listed `pam_oo7.so` and `pam_gnome_keyring.so` as optional, but Fedora ships those PAM modules in separate `pam_oo7` and `gnome-keyring-pam` packages, so every keyring line was skipped and oo7 prompted to choose a new keyring password on first login. `manifests/packages-desktop.txt` now installs both packages, `tests/test-static.sh` pins the packages and the auth/session lines, `tests/verify-image.sh` asserts both modules exist in the image, and `docs/first-login.md` records the automatic unlock and retry contract.
 
 - Rename the QEMU test account default from `dux` / `dux-test` to `ultus` / `ultus-test` (#207). `tests/vm/make-disk.sh`, `tests/vm/boot-smoke.sh` and `tests/vm/boot-smoke-server.sh` share the default, `tests/test-static.sh` pins it, and `docs/testing.md` uses the new credentials and the Fedora OVMF path for the graphical dogfood.

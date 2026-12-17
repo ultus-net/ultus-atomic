@@ -1,5 +1,0 @@
-# The greeter runs as xdm_t and keeps its state under this path. The base policy
-# labels /var/lib/[mxkwg]dm and /var/lib/greetd as xdm_var_lib_t, but it has no
-# rule for this path, so the file fell back to var_lib_t and xdm_t could not
-# rewrite it. Map the path to xdm_var_lib_t so the greeter persists the session.
-/var/lib/noctalia-greeter(/.*)?	system_u:object_r:xdm_var_lib_t:s0

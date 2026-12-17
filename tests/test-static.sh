@@ -1052,7 +1052,11 @@ fi
 seed=$desktop_overlay/usr/share/ultus-atomic/greeter/sync.toml
 tmpfiles=$desktop_overlay/etc/tmpfiles.d/ultus-atomic-desktop.conf
 fcontext=$desktop_overlay/etc/selinux/targeted/contexts/files/file_contexts.local
-if [[ ! -f $seed ]] || ! grep -qx 'last = "Umbriel"' "$seed"; then
+desktop_build=$desktop_overlay/usr/libexec/ultus-atomic/build.d/50-desktop.sh
+if [[ -e $fcontext ]]; then
+  echo "FAIL the desktop module overlays the base file_contexts.local, so the headless gate sees a desktop path" >&2
+  failures=$((failures + 1))
+elif [[ ! -f $seed ]] || ! grep -qx 'last = "Umbriel"' "$seed"; then
   echo "FAIL the greeter seed names no last session" >&2
   failures=$((failures + 1))
 elif ! grep -qE "^C /var/lib/noctalia-greeter/sync.toml 0640 ${greeter_user} ${greeter_user} - " "$tmpfiles"; then
@@ -1061,7 +1065,8 @@ elif ! grep -qE "^C /var/lib/noctalia-greeter/sync.toml 0640 ${greeter_user} ${g
 elif ! grep -qE '^Z /var/lib/noctalia-greeter ' "$tmpfiles"; then
   echo "FAIL the tmpfiles rule does not relabel the greeter state on boot" >&2
   failures=$((failures + 1))
-elif ! grep -qE '^/var/lib/noctalia-greeter\(/\.\*\)\?[[:space:]]+system_u:object_r:xdm_var_lib_t:s0$' "$fcontext" 2>/dev/null; then
+elif ! grep -qF "fcontext_rule='/var/lib/noctalia-greeter(/.*)?'" "$desktop_build" ||
+     ! grep -qF "fcontext_type='system_u:object_r:xdm_var_lib_t:s0'" "$desktop_build"; then
   echo "FAIL the greeter state is not mapped to a type the greeter can write" >&2
   failures=$((failures + 1))
 else

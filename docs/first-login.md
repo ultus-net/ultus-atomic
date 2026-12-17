@@ -48,10 +48,12 @@ the template the greeter package bakes at that path, so a fresh install opens
 the Umbriel session. A tmpfiles rule installs the same seed as `greetd:greetd`
 when the file is missing, so a reset `/var` is seeded too. The rule only creates
 a missing file, so a session chosen at the login screen survives the next boot.
-The module also maps `/var/lib/noctalia-greeter` to `xdm_var_lib_t`, because the
-greeter runs as `xdm_t` and the base policy has no rule for that path; without
-the map, SELinux denies the greeter's rewrite and a chosen session cannot be
-saved.
+The build also appends a local SELinux rule mapping `/var/lib/noctalia-greeter`
+to `xdm_var_lib_t`, because the greeter runs as `xdm_t` and the base policy has
+no rule for that path; without the map, SELinux denies the greeter's rewrite and
+a chosen session cannot be saved. The rule goes into the base image's
+`file_contexts.local` rather than the module tree, so the headless image keeps
+the untouched base file.
 
 The seed's failure contract is retry on the next boot, because tmpfiles is
 idempotent and the rule runs before greetd. A failed greeter start is visible in

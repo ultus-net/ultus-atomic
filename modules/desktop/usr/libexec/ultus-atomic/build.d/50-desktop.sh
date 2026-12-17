@@ -139,8 +139,16 @@ grep -qx 'last = "Umbriel"' /var/lib/noctalia-greeter/sync.toml || {
   exit 1
 }
 # The greeter runs as xdm_t, and the base policy has no rule for this path, so
-# the file fell back to var_lib_t and the greeter could not rewrite it. Assert
-# the image's fcontext.local maps the path to a type that domain can write.
+# the file fell back to var_lib_t and the greeter could not rewrite it. The base
+# ships an empty file_contexts.local, so append the rule instead of overlaying
+# that path: a headless build must keep the untouched base file.
+fcontext=/etc/selinux/targeted/contexts/files/file_contexts.local
+fcontext_rule='/var/lib/noctalia-greeter(/.*)?'
+fcontext_type='system_u:object_r:xdm_var_lib_t:s0'
+install -d "$(dirname "$fcontext")"
+grep -qE "^${fcontext_rule}[[:space:]]+${fcontext_type}$" "$fcontext" 2>/dev/null ||
+  printf '%s\t%s\n' "$fcontext_rule" "$fcontext_type" >> "$fcontext"
+# Assert the image's fcontext.local maps the path to a type that domain can write.
 greeter_label=$(matchpathcon -n /var/lib/noctalia-greeter/sync.toml 2>/dev/null || true)
 [[ $greeter_label == *xdm_var_lib_t* ]] || {
   echo "the greeter state is ${greeter_label:-unlabeled}, not xdm_var_lib_t" >&2
