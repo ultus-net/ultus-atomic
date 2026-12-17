@@ -75,6 +75,12 @@ trap 'rm -rf "$config_dir"' EXIT
 {
   echo '[customizations.kernel]'
   echo 'append = "systemd.default_device_timeout_sec=180 console=ttyS0,115200"'
+  # bootc-image-builder sizes the root at twice the container image, about
+  # 11 GiB, which the first-boot Flatpaks, Homebrew, npm and browser profiles
+  # fill. Ask for the same 40 GiB root as the documented to-disk install.
+  echo '[[customizations.filesystem]]'
+  echo 'mountpoint = "/"'
+  echo 'minsize = "40 GiB"'
   if ((with_test_user)); then
     echo '[[customizations.user]]'
     printf 'name = "%s"\n' "$test_user"

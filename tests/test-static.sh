@@ -1357,6 +1357,22 @@ else
   echo "ok   the serial console karg comes from the test disk only"
 fi
 
+# bootc-image-builder defaults the qcow2 root to twice the container image,
+# about 11 GiB, which first-boot Flatpaks, Homebrew, npm and browser profiles
+# fill until journald and user processes fail. Size the test disk like the
+# documented to-disk install, and assert the running root in boot-smoke so a
+# dropped or ignored customization reds.
+if ! grep -qF "echo '[[customizations.filesystem]]'" "$make_disk" ||
+   ! grep -qF "echo 'mountpoint = \"/\"'" "$make_disk" ||
+   ! grep -qF "echo 'minsize = \"40 GiB\"'" "$make_disk" ||
+   ! grep -qF 'DUX_ROOT_SIZE' "$boot_smoke" ||
+   ! grep -qF 'DUX_NIRI_BACKUP DUX_ROOT_SIZE' "$boot_smoke"; then
+  echo "FAIL the test disk does not size its root for first-boot data and browser profiles" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the test disk asks for a 40 GiB root and boot-smoke asserts at least 30 GiB"
+fi
+
 # The image ships dnf5, and the pinned base's /etc/dnf/dnf.conf carries only a
 # comment and [main], so every default the linutil Configure DNF entry sets is
 # absent (#111). The overlay replaces that file; the built-image readback proves
