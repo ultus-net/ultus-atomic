@@ -1,0 +1,3 @@
+# Luciole is the default file manager for every account.
+[Default Applications]
+inode/directory=dev.noctalia.luciole.desktop;

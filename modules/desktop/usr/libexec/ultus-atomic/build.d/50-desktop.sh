@@ -11,8 +11,8 @@ install -d /etc/flatpak/remotes.d
 curl --retry 3 -fsSLo /etc/flatpak/remotes.d/flathub.flatpakrepo \
   https://dl.flathub.org/repo/flathub.flatpakrepo
 
-# Umbriel, its portal and the Noctalia greeter are Terra packages; Noctalia and
-# niri are Fedora packages. Terra's release package is the only thing that
+# Umbriel, its portal, the Noctalia greeter and Luciole are Terra packages;
+# Noctalia and niri are Fedora packages. Terra's release package is the only thing that
 # carries the release key and the repository definition, so bootstrap it with
 # --nogpgcheck for that one transaction. Every package after it is verified
 # against the key through the repository's own gpgcheck, which is asserted
@@ -100,7 +100,7 @@ for unit in /usr/lib/systemd/user/noctalia.service \
   }
 done
 for binary in /usr/bin/noctalia /usr/bin/umbriel /usr/bin/start-umbriel \
-  /usr/bin/noctalia-greeter-session; do
+  /usr/bin/noctalia-greeter-session /usr/bin/luciole; do
   test -x "$binary" || {
     echo "missing ${binary}; the desktop cannot start" >&2
     exit 1
@@ -108,6 +108,26 @@ for binary in /usr/bin/noctalia /usr/bin/umbriel /usr/bin/start-umbriel \
 done
 test -f /usr/share/wayland-sessions/umbriel.desktop || {
   echo "Umbriel ships no session entry; the greeter cannot select it" >&2
+  exit 1
+}
+test -f /usr/share/applications/dev.noctalia.luciole.desktop || {
+  echo "Luciole ships no desktop entry; it cannot be the default file manager" >&2
+  exit 1
+}
+test -f /usr/share/xdg-desktop-portal/portals/luciole.portal || {
+  echo "Luciole ships no portal backend; the file picker cannot use it" >&2
+  exit 1
+}
+for portals in /usr/share/xdg-desktop-portal/umbriel-portals.conf \
+  /etc/xdg-desktop-portal/niri-portals.conf; do
+  grep -qx 'org.freedesktop.impl.portal.FileChooser=luciole;gtk' "$portals" || {
+    echo "${portals} does not prefer Luciole for file picks" >&2
+    exit 1
+  }
+done
+grep -qx 'inode/directory=dev.noctalia.luciole.desktop;' \
+  /etc/xdg/mimeapps.list || {
+  echo "Luciole is not the default file manager for directories" >&2
   exit 1
 }
 

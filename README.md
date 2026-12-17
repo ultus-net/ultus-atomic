@@ -14,7 +14,7 @@ Both are atomic OS images. `bootc upgrade` moves a host forward, `bootc rollback
 | Build file | `Containerfile` | `Containerfile.server` |
 | Extra packages | `manifests/packages-desktop.txt` | `manifests/packages-server.txt` |
 | Role module | `modules/desktop/` | `modules/server/` |
-| Ships | Umbriel, Noctalia, the Noctalia greeter, Ghostty, niri as a backup Wayland session, an Xfce fallback, Steam | rootless agent workloads, the Forgejo and gitout service stack, a tailnet join with one ingress mount per surface fragment, a nightly backup, an update window |
+| Ships | Umbriel, Noctalia, the Noctalia greeter, Ghostty, Luciole, niri as a backup Wayland session, Steam | rootless agent workloads, the Forgejo and gitout service stack, a tailnet join with one ingress mount per surface fragment, a nightly backup, an update window |
 | Accounts in the image | none | `agents`, uid 1000, for the workloads |
 | Image gate | `tests/verify-image.sh` | `tests/verify-image.sh --server` |
 

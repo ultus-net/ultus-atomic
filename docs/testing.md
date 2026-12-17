@@ -78,7 +78,7 @@ The image disables Plymouth (`plymouth.enable=0`), so both the VM and real hardw
 
 ## Hardware install and UAT
 
-No build of this image has run on physical hardware. Physical runs use the HP EliteDesk 800 G4 Mini for both roles: the generic image for the GUI checks below, then the server image for the headless set. The `nvidia` image needs the RTX 3070 host, because the mini has no NVIDIA hardware. The VM covers the greeter login, the compositor and the shell units, and the session defaults that ship in the image. It never starts the Xfce fallback or a second session, and it never judges rendered pixels ([Known gaps](known-gaps.md)). This section is the order that closes those gaps, and the evidence to keep for each check.
+No build of this image has run on physical hardware. Physical runs use the HP EliteDesk 800 G4 Mini for both roles: the generic image for the GUI checks below, then the server image for the headless set. The `nvidia` image needs the RTX 3070 host, because the mini has no NVIDIA hardware. The VM covers the greeter login, the compositor and the shell units, and the session defaults that ship in the image. It never opens the file manager, exercises a file chooser or starts a second session, and it never judges rendered pixels ([Known gaps](known-gaps.md)). This section is the order that closes those gaps, and the evidence to keep for each check.
 
 ### Record the machine first
 
@@ -124,7 +124,7 @@ Each row earns its place because the VM cannot reach it. A pass means the eviden
 | Greeter | Pick the account in the user picker and log in | Screenshot of the picker and of the session after login |
 | Session startup | `systemctl --user status umbriel.service noctalia.service` | Both units `active`, `umbriel` and `noctalia` processes present, no setup unit or completion marker |
 | Desktop | Bar, launcher, Ghostty, a screenshot | Screenshot, and `systemctl --user is-active noctalia.service` |
-| Xfce fallback | Log out, choose the Xfce X11 session | Session runs, and `umbriel.service`, `noctalia.service` and `niri.service` are absent from it |
+| File manager | Press `Mod+E`, open a folder, and trigger a file picker from an application | Luciole window, and the chooser shows Luciole |
 | Second session | Start a second session while one runs | Both sessions listed by `loginctl list-sessions`, no crash |
 | Screen sharing | Share a screen from a browser | A live share, plus `systemctl --user status xdg-desktop-portal` |
 | Applications | Flathub set present, Steam launches one game | Screenshot of the game, and `lsmod | grep ntsync` |

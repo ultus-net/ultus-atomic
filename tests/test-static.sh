@@ -845,7 +845,7 @@ fi
 # a swap.
 desktop_manifest=$repo_root/manifests/packages-desktop.txt
 desktop_overlay=$repo_root/modules/desktop
-desktop_names='umbriel|noctalia|noctalia-greeter|xdg-desktop-portal-umbriel|niri|ghostty|dms|dms-greeter|quickshell|matugen|dux-search|dux-calendar|dux-files'
+desktop_names='umbriel|noctalia|noctalia-greeter|xdg-desktop-portal-umbriel|niri|ghostty|luciole|dms|dms-greeter|quickshell|matugen|dux-search|dux-calendar|dux-files'
 leaks=
 if [[ ! -f $desktop_manifest ]] || [[ ! -d $desktop_overlay ]]; then
   echo "FAIL the desktop module needs both manifests/packages-desktop.txt and modules/desktop/" >&2
@@ -1089,6 +1089,56 @@ if ! grep -qx 'gnome-keyring-pam' "$desktop_manifest" ||
   failures=$((failures + 1))
 else
   echo "ok   the greetd PAM stack ships and wires the oo7 and gnome-keyring modules"
+fi
+
+# Luciole is the default file manager and portal file picker, the Umbriel
+# defaults open Ghostty and Luciole, and Noctalia provides the polkit agent. The
+# retired Xfce X11 fallback and xfce-polkit stay out of the manifest.
+umbriel_defaults=$desktop_overlay/etc/xdg/umbriel/config.toml
+noctalia_defaults=$desktop_overlay/etc/xdg/noctalia/10-ultus.toml
+niri_portals=$desktop_overlay/etc/xdg-desktop-portal/niri-portals.conf
+mimeapps=$desktop_overlay/etc/xdg/mimeapps.list
+desktop_failures=0
+if ! grep -qx 'luciole' "$desktop_manifest"; then
+  echo "FAIL packages-desktop.txt does not install luciole" >&2
+  desktop_failures=1
+fi
+for retired in xfce-polkit xfce4-session xfwm4 xfce4-panel xfce4-screensaver \
+  xfce4-power-manager xfce4-notifyd xorg-x11-server-Xorg xinit; do
+  if grep -qx "$retired" "$desktop_manifest"; then
+    echo "FAIL packages-desktop.txt still installs the retired Xfce or X11 package ${retired}" >&2
+    desktop_failures=1
+  fi
+done
+if ! grep -qxF '"Mod+Return" = { action = "spawn ghostty", repeat = false }' "$umbriel_defaults" ||
+   ! grep -qxF '"Mod+E" = { action = "spawn luciole", repeat = false }' "$umbriel_defaults"; then
+  echo "FAIL the Umbriel defaults do not bind Ghostty and Luciole" >&2
+  desktop_failures=1
+fi
+if ! grep -qx 'polkit_agent = true' "$noctalia_defaults" ||
+   ! grep -qx 'polkit_placement = "floating"' "$noctalia_defaults" ||
+   ! grep -qx 'polkit_position = "center"' "$noctalia_defaults"; then
+  echo "FAIL the Noctalia defaults do not enable the floating centered polkit agent" >&2
+  desktop_failures=1
+fi
+if [[ ! -f $mimeapps ]] ||
+   ! grep -qx 'inode/directory=dev.noctalia.luciole.desktop;' "$mimeapps"; then
+  echo "FAIL /etc/xdg/mimeapps.list does not make Luciole the default file manager" >&2
+  desktop_failures=1
+fi
+if ! grep -qx 'org.freedesktop.impl.portal.FileChooser=luciole;gtk' "$niri_portals"; then
+  echo "FAIL the niri portal override does not prefer Luciole for file picks" >&2
+  desktop_failures=1
+fi
+if ! grep -qF 'FileChooser=luciole;gtk' "$desktop_build" ||
+   ! grep -qF 'inode/directory=dev.noctalia.luciole.desktop;' "$desktop_build"; then
+  echo "FAIL the desktop build step does not assert the Luciole portal and file-manager defaults" >&2
+  desktop_failures=1
+fi
+if ((desktop_failures == 0)); then
+  echo "ok   Luciole is the default file manager and portal picker, Noctalia owns polkit, and Xfce is gone"
+else
+  failures=$((failures + 1))
 fi
 
 # The identity token this branch retired. Every check below reads it from this
@@ -1366,7 +1416,7 @@ if ! grep -qF "echo '[[customizations.filesystem]]'" "$make_disk" ||
    ! grep -qF "echo 'mountpoint = \"/\"'" "$make_disk" ||
    ! grep -qF "echo 'minsize = \"40 GiB\"'" "$make_disk" ||
    ! grep -qF 'DUX_ROOT_SIZE' "$boot_smoke" ||
-   ! grep -qF 'DUX_NIRI_BACKUP DUX_ROOT_SIZE' "$boot_smoke"; then
+   ! grep -qF 'DUX_NIRI_BACKUP DUX_LUCIOLE DUX_ROOT_SIZE' "$boot_smoke"; then
   echo "FAIL the test disk does not size its root for first-boot data and browser profiles" >&2
   failures=$((failures + 1))
 else

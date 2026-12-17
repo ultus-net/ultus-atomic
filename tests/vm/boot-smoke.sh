@@ -211,6 +211,7 @@ if [[ $login == 1 ]]; then
   serial_write 'printf "DUX_UMBRIEL_PROC:%s\n" "$(pgrep -x umbriel >/dev/null && echo ok || echo missing)"'
   serial_write 'printf "DUX_NOCTALIA_PROC:%s\n" "$(pgrep -x noctalia >/dev/null && echo ok || echo missing)"'
   serial_write 'printf "DUX_NIRI_BACKUP:%s\n" "$(test -f /usr/share/wayland-sessions/niri.desktop && echo ok || echo missing)"'
+  serial_write 'printf "DUX_LUCIOLE:%s\n" "$(test -x /usr/bin/luciole && grep -qxF "inode/directory=dev.noctalia.luciole.desktop;" /etc/xdg/mimeapps.list && echo ok || echo missing)"'
   serial_write 'printf "DUX_PROBE_END:%s\n" ok'
 
   if ! wait_for "DUX_USER:${test_user}" 20; then
@@ -249,7 +250,7 @@ if [[ $login == 1 ]]; then
   # greetd ends its own greeter session once the login succeeds, so the greeter
   # is asserted at boot (the session-c1 scope line) and the post-login proof of
   # the greeter path is the seat0/tty1 user session in DUX_GRAPHICAL_SESSION.
-  for marker in DUX_UMBRIEL_UNIT DUX_NOCTALIA_UNIT DUX_UMBRIEL_PROC DUX_NOCTALIA_PROC DUX_GRAPHICAL_SESSION DUX_NIRI_BACKUP DUX_ROOT_SIZE; do
+  for marker in DUX_UMBRIEL_UNIT DUX_NOCTALIA_UNIT DUX_UMBRIEL_PROC DUX_NOCTALIA_PROC DUX_GRAPHICAL_SESSION DUX_NIRI_BACKUP DUX_LUCIOLE DUX_ROOT_SIZE; do
     if ! grep -q "${marker}:ok" "$log"; then
       echo "session check failed: ${marker} is not ok" >&2
       grep -a "${marker}:" "$log" >&2 || true

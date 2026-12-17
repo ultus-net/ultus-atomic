@@ -491,15 +491,19 @@ fi
 # older crun cannot create a bind mount over it (run 43174150389).
 "$runtime" run --rm -v "$repo_root:/opt:ro" "$image" \
   bash /opt/tests/verify-kernel-signature.sh
-# xdg-desktop-portal reads /etc before /usr/share, so the override is what
-# routes FileChooser to gtk instead of nautilus, which this image does not ship.
-# The override is a module file, so a headless image has none and the server
-# image ships no file that could carry it.
+# xdg-desktop-portal reads /etc before /usr/share, so the module's overrides
+# decide the file picker and default file manager. Compare the image copies with
+# the tree copies rather than naming the desktop's products here; the build step
+# asserts the values the module chose. A headless image has none of these files
+# and the server image ships no file that could carry them.
 if ((!headless && !server)); then
-  "$runtime" run --rm "$image" grep -qx \
-    'org.freedesktop.impl.portal.FileChooser=gtk;' \
-    /etc/xdg-desktop-portal/niri-portals.conf \
-    || { echo "FAIL the file-chooser portal override is missing or wrong" >&2; exit 1; }
+  for rel in etc/xdg-desktop-portal/niri-portals.conf etc/xdg/mimeapps.list; do
+    if ! "$runtime" run --rm "$image" cat "/$rel" |
+         cmp -s - "$repo_root/modules/desktop/$rel"; then
+      echo "FAIL /${rel} does not match the module copy" >&2
+      exit 1
+    fi
+  done
   # Location is the one portal surface that reaches a third party. The package
   # stays because the portal depends on it; the unit is masked, so activation
   # fails instead of starting a location service.

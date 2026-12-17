@@ -1,15 +1,16 @@
 # packages-desktop.txt — desktop-only packages. Installed only by the desktop
 # variant or when the desktop overlay subtree is present.
 
-# Sessions, compositor, shell, greeter and terminal. Umbriel is the default
-# session, niri is the backup Wayland session, and Noctalia is the shell over
-# both. Noctalia 5 is a native C++ build with no Qt, GTK or Quickshell.
+# Sessions, compositor, shell, greeter, file manager and terminal. Umbriel is
+# the default session, niri is the backup Wayland session, and Noctalia is the
+# shell over both. Noctalia 5 is a native C++ build with no Qt, GTK or Quickshell.
 niri
 umbriel
 noctalia
 noctalia-greeter
 greetd
 ghostty
+luciole
 
 # Browsers: a fresh install has no Flathub app until the dotfiles bootstrap runs,
 # so the image carries Firefox and Chromium rather than leaving the desktop
@@ -17,7 +18,8 @@ ghostty
 firefox
 chromium
 
-# Wayland portals, keyring, policy agent and session services
+# Wayland portals, keyring and session services. Noctalia provides the polkit
+# authentication agent.
 xdg-desktop-portal
 xdg-desktop-portal-umbriel
 xdg-desktop-portal-gtk
@@ -25,7 +27,6 @@ xdg-desktop-portal-gnome
 gnome-keyring
 gnome-keyring-pam
 pam_oo7
-xfce-polkit
 accountsservice
 upower
 rtkit
@@ -78,16 +79,6 @@ zlib-ng-compat-devel
 bzip2-devel
 nodejs
 nodejs-npm
-
-# Xfce X11 fallback
-xfce4-session
-xfwm4
-xfce4-panel
-xfce4-screensaver
-xfce4-power-manager
-xfce4-notifyd
-xorg-x11-server-Xorg
-xinit
 
 # Gaming
 steam

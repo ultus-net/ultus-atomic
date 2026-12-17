@@ -22,17 +22,23 @@ enabled for every account by
 refuse root and the `greetd` account, so the shell never starts inside the
 greeter session.
 
-niri stays a selectable Wayland session as the escape hatch, and the Xfce
-fallback remains the X11 session. The preset binds Noctalia to the Umbriel
-session only, so niri starts without the shell. niri is the compositor fallback,
-not a second configured desktop.
+niri stays a selectable Wayland session as the escape hatch. The preset binds
+Noctalia to the Umbriel session only, so niri starts without the shell. niri is
+the compositor fallback, not a second configured desktop. The Xfce X11 fallback
+is gone.
 
 ## The look
 
 `/etc/xdg/umbriel/config.toml` and `/etc/xdg/noctalia/10-ultus.toml` carry the
 image defaults. Both programs read `$XDG_CONFIG_HOME` first and then every
 `$XDG_CONFIG_DIRS` entry, so a user's own configuration wins without the image
-ever writing into the account. `Mod+Return` opens Ghostty.
+ever writing into the account. `Mod+Return` opens Ghostty and `Mod+E` opens
+Luciole.
+
+Luciole is the default file manager: `/etc/xdg/mimeapps.list` maps
+`inode/directory` to it, and the portal configuration prefers Luciole for file
+picks. Noctalia runs the polkit agent with its prompt floating at the centre of
+the screen; the image no longer ships `xfce-polkit`.
 
 ## The greeter
 

@@ -8,3 +8,10 @@ mode = "dark"
 
 [bar.default]
 position = "top"
+
+[shell]
+polkit_agent = true
+
+[shell.panel]
+polkit_placement = "floating"
+polkit_position = "center"
