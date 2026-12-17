@@ -1299,6 +1299,21 @@ else
   echo "ok   the server boot test reaches an unlabelled data disk and CI builds one"
 fi
 
+# The throwaway test disk's account is not the retired Dux identity. All three
+# QEMU harnesses default to one account so the docs, CI and local dogfood agree.
+account_defaults_ok=1
+for qemu_script in "$repo_root/tests/vm/make-disk.sh" "$repo_root/tests/vm/boot-smoke.sh" "$server_boot"; do
+  if ! grep -qxF 'test_user=${TEST_USER:-ultus}' "$qemu_script" ||
+     ! grep -qxF 'test_password=${TEST_PASSWORD:-ultus-test}' "$qemu_script"; then
+    echo "FAIL ${qemu_script#"$repo_root"/} does not default the test account to ultus/ultus-test" >&2
+    failures=$((failures + 1))
+    account_defaults_ok=0
+  fi
+done
+if ((account_defaults_ok)); then
+  echo "ok   the QEMU harnesses default the test account to ultus/ultus-test"
+fi
+
 # The serial console is a test-only karg (#39): in the overlay it puts a serial
 # getty on hardware with no serial port. make-disk.sh appends it on the test
 # disk, through the same [customizations.kernel] line as the device timeout.

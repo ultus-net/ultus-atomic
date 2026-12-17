@@ -21,8 +21,8 @@ source "$repo_root/tests/vm/lib/qemu.sh"
 disk=${1:-$repo_root/output/qcow2/disk.qcow2}
 log=${2:-$repo_root/.vm/server-boot.log}
 timeout_s=${BOOT_TIMEOUT:-1800}
-test_user=${TEST_USER:-dux}
-test_password=${TEST_PASSWORD:-dux-test}
+test_user=${TEST_USER:-ultus}
+test_password=${TEST_PASSWORD:-ultus-test}
 data_disk=${SERVER_DATA_DISK:-}
 # The negative control: a disk the image must refuse because it does not carry
 # the label var-srv.mount names. It sits beside the good one by default.

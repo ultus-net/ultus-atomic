@@ -24,8 +24,8 @@ set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 image=${1:-localhost/ultus-atomic:dev}
 out=${2:-$repo_root/output}
-test_user=${TEST_USER:-dux}
-test_password=${TEST_PASSWORD:-dux-test}
+test_user=${TEST_USER:-ultus}
+test_password=${TEST_PASSWORD:-ultus-test}
 # DATA_ONLY=1 writes the data disk and nothing else, so the boot test's negative
 # control costs seconds instead of a second bootc-image-builder run.
 data_only=${DATA_ONLY:-0}

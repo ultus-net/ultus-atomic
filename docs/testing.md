@@ -9,7 +9,7 @@ sudo tests/vm/make-disk.sh
 tests/vm/boot-smoke.sh
 ```
 
-`make-disk.sh` runs bootc-image-builder as root. The builder image follows `:latest` because it shapes a disposable disk rather than the artifact; set `BIB_IMAGE` to a digest to reproduce an old disk. The builder once failed its manifest step with `cpio: premature end of archive` on a byte-identical initramfs because the image's `zstd` CLI could not load its `libzstd` (#173). `build/common.sh` repairs a `zstd`/`libzstd` version mismatch, and `tests/verify-image.sh` asserts the pair and runs `zstd --version` in every image, so the signature should not recur. The `image` job builds the disk with `make-disk.sh` directly and always boots it, so a builder failure reds the job. It adds one test account (`dux` / `dux-test` by default, override with `TEST_USER` and `TEST_PASSWORD`, skip with `NO_TEST_USER=1`) because the image ships no interactive user. The account joins `systemd-journal` so the failure diagnostics can read the journal; the server disk also adds `wheel` for its probes, and neither group reaches the image. Credentials reject quotes, backslashes, and newlines, which would break the generated TOML. It also sets `systemd.default_device_timeout_sec=180` on the test disk only: a TCG boot can run at half speed and miss the shipped 45s device timeout before `/boot` appears.
+`make-disk.sh` runs bootc-image-builder as root. The builder image follows `:latest` because it shapes a disposable disk rather than the artifact; set `BIB_IMAGE` to a digest to reproduce an old disk. The builder once failed its manifest step with `cpio: premature end of archive` on a byte-identical initramfs because the image's `zstd` CLI could not load its `libzstd` (#173). `build/common.sh` repairs a `zstd`/`libzstd` version mismatch, and `tests/verify-image.sh` asserts the pair and runs `zstd --version` in every image, so the signature should not recur. The `image` job builds the disk with `make-disk.sh` directly and always boots it, so a builder failure reds the job. It adds one test account (`ultus` / `ultus-test` by default, override with `TEST_USER` and `TEST_PASSWORD`, skip with `NO_TEST_USER=1`) because the image ships no interactive user. The account joins `systemd-journal` so the failure diagnostics can read the journal; the server disk also adds `wheel` for its probes, and neither group reaches the image. Credentials reject quotes, backslashes, and newlines, which would break the generated TOML. It also sets `systemd.default_device_timeout_sec=180` on the test disk only: a TCG boot can run at half speed and miss the shipped 45s device timeout before `/boot` appears.
 
 ### A promoted digest
 
@@ -27,7 +27,7 @@ sudo tests/vm/make-disk.sh ghcr.io/ultus-net/ultus-atomic@"$digest" output
 `boot-smoke.sh` boots the qcow2 headless, asserts that `greetd` starts, treats the greeter session line on the serial console as the fast signal, warns when `graphical.target` is not reported, then types the test account and password into the graphical greeter over QEMU's monitor and waits for logind to list the account's `seat0`/`tty1` session. `loginctl list-sessions` prints the leader PID and session class between the seat and the tty, so the poll matches the full columns. It then logs in on the serial console and asserts the `umbriel.service` and `noctalia.service` units, their processes, the session, the greeter account's groups, the greeter state directory's SELinux context, and niri's session entry. When the greeter login fails it prints process wait channels, the `greetd` unit state, logind's sessions, the `/dev/dri` entries, and failed units to the console.
 
 ```bash
-export TEST_USER=dux TEST_PASSWORD=dux-test
+export TEST_USER=ultus TEST_PASSWORD=ultus-test
 sudo --preserve-env=TEST_USER,TEST_PASSWORD tests/vm/make-disk.sh
 VIRTIO_GL=1 tests/vm/boot-smoke.sh
 ```
@@ -55,16 +55,16 @@ The block installs Homebrew into `$HOME/.linuxbrew` with `--path`, because the i
 The headless smoke test proves the greeter session starts, not that the desktop looks right. Boot the candidate disk with a real GL display and log in through the greeter:
 
 ```bash
-cp /usr/share/edk2/x64/OVMF_VARS.4m.fd /tmp/dux-vars.fd
+cp /usr/share/OVMF/OVMF_VARS.fd /tmp/ultus-vars.fd
 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 4096 -smp 2 -snapshot \
-  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
-  -drive if=pflash,format=raw,file=/tmp/dux-vars.fd \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+  -drive if=pflash,format=raw,file=/tmp/ultus-vars.fd \
   -drive file=output/qcow2/disk.qcow2,if=virtio,format=qcow2 \
   -nic user,model=virtio-net-pci \
   -device virtio-vga-gl -display gtk,gl=on
 ```
 
-Log in with the test account (`dux` / `dux-test` by default). The bar, the wallpaper, and the keybinds come from the image defaults under `/etc/xdg`, described in [First login](first-login.md).
+Log in with the test account (`ultus` / `ultus-test` by default). The bar, the wallpaper, and the keybinds come from the image defaults under `/etc/xdg`, described in [First login](first-login.md).
 
 `.vm/dogfood_login.py` drives that login and asserts the session instead of leaving it to the eye:
 

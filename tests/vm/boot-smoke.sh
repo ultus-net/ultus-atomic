@@ -32,8 +32,8 @@ log=${2:-$repo_root/.vm/boot.log}
 timeout_s=${BOOT_TIMEOUT:-300}
 grace_s=${BOOT_GRACE:-60}
 settle_s=${BOOT_SETTLE:-15}
-test_user=${TEST_USER:-dux}
-test_password=${TEST_PASSWORD:-dux-test}
+test_user=${TEST_USER:-ultus}
+test_password=${TEST_PASSWORD:-ultus-test}
 login=${BOOT_LOGIN:-1}
 run_dir=$(dirname -- "$log")
 mkdir -p "$run_dir"
