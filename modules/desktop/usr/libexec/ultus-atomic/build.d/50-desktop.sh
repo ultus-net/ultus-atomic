@@ -138,6 +138,14 @@ grep -qx 'last = "Umbriel"' /var/lib/noctalia-greeter/sync.toml || {
   echo "the image does not seed the Umbriel session" >&2
   exit 1
 }
+# The greeter runs as xdm_t, and the base policy has no rule for this path, so
+# the file fell back to var_lib_t and the greeter could not rewrite it. Assert
+# the image's fcontext.local maps the path to a type that domain can write.
+greeter_label=$(matchpathcon -n /var/lib/noctalia-greeter/sync.toml 2>/dev/null || true)
+[[ $greeter_label == *xdm_var_lib_t* ]] || {
+  echo "the greeter state is ${greeter_label:-unlabeled}, not xdm_var_lib_t" >&2
+  exit 1
+}
 grep -qx 'command = "noctalia-greeter-session"' /etc/greetd/config.toml || {
   echo "the greeter configuration does not run noctalia-greeter-session" >&2
   exit 1

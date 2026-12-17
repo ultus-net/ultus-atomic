@@ -1051,14 +1051,21 @@ fi
 # be reverted on the next boot.
 seed=$desktop_overlay/usr/share/ultus-atomic/greeter/sync.toml
 tmpfiles=$desktop_overlay/etc/tmpfiles.d/ultus-atomic-desktop.conf
+fcontext=$desktop_overlay/etc/selinux/targeted/contexts/files/file_contexts.local
 if [[ ! -f $seed ]] || ! grep -qx 'last = "Umbriel"' "$seed"; then
   echo "FAIL the greeter seed names no last session" >&2
   failures=$((failures + 1))
 elif ! grep -qE "^C /var/lib/noctalia-greeter/sync.toml 0640 ${greeter_user} ${greeter_user} - " "$tmpfiles"; then
   echo "FAIL the tmpfiles rule does not install the greeter seed as ${greeter_user} without overwriting it" >&2
   failures=$((failures + 1))
+elif ! grep -qE '^Z /var/lib/noctalia-greeter ' "$tmpfiles"; then
+  echo "FAIL the tmpfiles rule does not relabel the greeter state on boot" >&2
+  failures=$((failures + 1))
+elif ! grep -qE '^/var/lib/noctalia-greeter\(/\.\*\)\?[[:space:]]+system_u:object_r:xdm_var_lib_t:s0$' "$fcontext" 2>/dev/null; then
+  echo "FAIL the greeter state is not mapped to a type the greeter can write" >&2
+  failures=$((failures + 1))
 else
-  echo "ok   the greeter seed pins the Umbriel session for the greetd account"
+  echo "ok   the greeter seed pins the Umbriel session and a writable label for the greetd account"
 fi
 
 # The identity token this branch retired. Every check below reads it from this

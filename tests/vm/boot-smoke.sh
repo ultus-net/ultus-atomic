@@ -144,18 +144,16 @@ if [[ $login == 1 ]]; then
   # greetd, the compositor and the shell work together.
   greeter_login_wait=${BOOT_GREETER_LOGIN_WAIT:-$timeout_s}
   greeter_focus_delay=${BOOT_GREETER_FOCUS_DELAY:-10}
-  greeter_login=1
   if ! vm_type "$test_user" || ! vm_sendkey ret; then
-    greeter_login=0
-  else
-    sleep "$greeter_focus_delay"
-    if ! vm_type "$test_password" || ! vm_sendkey ret; then
-      greeter_login=0
-    fi
+    echo "boot failed: the QEMU monitor could not type into the greeter" >&2
+    dump_greeter_diagnostics
+    exit 1
   fi
-  if ((greeter_login == 1)) &&
-     ! wait_for "New session .* of User ${test_user}" "$greeter_login_wait"; then
-    greeter_login=0
+  sleep "$greeter_focus_delay"
+  if ! vm_type "$test_password" || ! vm_sendkey ret; then
+    echo "boot failed: the QEMU monitor could not type into the greeter" >&2
+    dump_greeter_diagnostics
+    exit 1
   fi
 
   if ! serial_login; then
@@ -163,9 +161,21 @@ if [[ $login == 1 ]]; then
     exit 1
   fi
 
-  if ((greeter_login == 0)); then
+  # The greeter session's proof is logind, not a console message: this base does
+  # not print logind's "New session" line to the serial console. Poll for the
+  # test account on the greeter's seat and VT after the credentials were typed.
+  graphical_probe='printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^ *[^ ]+ +$(id -u) +$(id -un) +seat0 +tty1$" && echo ok || echo missing)"'
+  graphical_ok=0
+  for ((attempt = 0; attempt < greeter_login_wait / 5; attempt++)); do
+    serial_write "$graphical_probe"
+    if wait_for 'DUX_GRAPHICAL_SESSION:ok' 5; then
+      graphical_ok=1
+      break
+    fi
+  done
+  if ((graphical_ok == 0)); then
     echo "boot failed: the greeter did not start a session for ${test_user}" >&2
-    grep -a 'New session' "$log" >&2 || true
+    grep -a 'DUX_GRAPHICAL_SESSION:' "$log" >&2 || true
     dump_greeter_diagnostics
     exit 1
   fi
@@ -175,21 +185,18 @@ if [[ $login == 1 ]]; then
   serial_write 'loginctl list-sessions --no-legend | grep -qE "^ *c?[0-9]+ +[^ ]+ +greetd " && printf "DUX_GREETER_SESSION:%s\n" ok || printf "DUX_GREETER_SESSION:%s\n" missing'
   serial_write 'test -e /dev/dri/renderD128 && printf "DUX_RENDER:%s\n" ok || printf "DUX_RENDER:%s\n" none'
   serial_write 'echo "DUX_GREETER_GROUPS:$(id -nG greetd | tr " " ",")"'
+  serial_write 'printf "DUX_GREETER_LABEL:%s\n" "$(ls -Zd /var/lib/noctalia-greeter/sync.toml 2>/dev/null | awk "{print \$1}")"'
   serial_write 'echo "DUX_KARGS:$(ls /usr/lib/bootc/kargs.d/ | tr "\n" ",")"'
   serial_write 'echo "DUX_DEPLOYMENT:$(ostree admin status 2>/dev/null | head -2 | tr "\n" " ")"'
   # The graphical login and this console login share one user manager, so the
-  # compositor's and the shell's units answer here. The two greeter-path facts
-  # are already in the log before this point: logind printed a new session for
-  # the test account after the credentials were typed into the greeter, which
-  # only happens if the greeter took the keyboard and authenticated; and the
-  # seat0/tty1 line below puts that session on the greeter's virtual terminal
-  # rather than on this serial console. niri stays selectable as the backup
-  # session.
+  # compositor's and the shell's units answer here. The seat0/tty1 probe above
+  # proved the greeter took the keyboard, authenticated, and put the session on
+  # its own VT rather than this serial console. niri stays selectable as the
+  # backup session.
   serial_write 'printf "DUX_UMBRIEL_UNIT:%s\n" "$(systemctl --user is-active umbriel.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
   serial_write 'printf "DUX_NOCTALIA_UNIT:%s\n" "$(systemctl --user is-active noctalia.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
   serial_write 'printf "DUX_UMBRIEL_PROC:%s\n" "$(pgrep -x umbriel >/dev/null && echo ok || echo missing)"'
   serial_write 'printf "DUX_NOCTALIA_PROC:%s\n" "$(pgrep -x noctalia >/dev/null && echo ok || echo missing)"'
-  serial_write 'printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^ *[^ ]+ +$(id -u) +$(id -un) +seat0 +tty1$" && echo ok || echo missing)"'
   serial_write 'printf "DUX_NIRI_BACKUP:%s\n" "$(test -f /usr/share/wayland-sessions/niri.desktop && echo ok || echo missing)"'
   serial_write 'printf "DUX_PROBE_END:%s\n" ok'
 
@@ -251,6 +258,13 @@ if [[ $login == 1 ]]; then
       exit 1
     fi
   done
+  # The greeter runs as xdm_t and rewrites sync.toml when the session changes.
+  # The image must label the file xdm_var_lib_t, or SELinux denies the unlink.
+  if ! grep -aqE 'DUX_GREETER_LABEL:.*xdm_var_lib_t' "$log"; then
+    echo "boot failed: the greeter seed is not labeled xdm_var_lib_t" >&2
+    grep -a 'DUX_GREETER_LABEL:' "$log" >&2 || true
+    exit 1
+  fi
   echo "login ok: ${test_user} logged in at the greeter in ${test_user}'s Wayland session"
 
   # Optional: prove the dotfiles bootstrap on this image (#96). Off by default
