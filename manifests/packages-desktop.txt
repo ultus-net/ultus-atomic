@@ -23,6 +23,8 @@ xdg-desktop-portal-umbriel
 xdg-desktop-portal-gtk
 xdg-desktop-portal-gnome
 gnome-keyring
+gnome-keyring-pam
+pam_oo7
 xfce-polkit
 accountsservice
 upower

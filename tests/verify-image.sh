@@ -119,6 +119,14 @@ greeter_user=${greeter_user//\"/}
 id -u "$greeter_user" >/dev/null 2>&1 ||
   fail "FAIL the greeter user '$greeter_user' does not exist"
 
+# greetd's PAM stack stashes the login password for oo7 and gnome-keyring only
+# when the PAM modules ship. Without them the optional lines are skipped and
+# Secret Service prompts for a new keyring password on first login.
+for pam_mod in pam_oo7.so pam_gnome_keyring.so; do
+  [[ -f /usr/lib64/security/$pam_mod ]] ||
+    fail "FAIL the greetd PAM stack references $pam_mod but the image does not ship it"
+done
+
 # Every unit the image's own preset enables installs into a session target the
 # image carries, and the preset's enable link is really there. The image no
 # longer provisions a home on first login, so a login starts the session instead

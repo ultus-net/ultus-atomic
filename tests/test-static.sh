@@ -1068,6 +1068,24 @@ else
   echo "ok   the greeter seed pins the Umbriel session and a writable label for the greetd account"
 fi
 
+# greetd's PAM stack stashes the login password for the keyring daemons, but the
+# PAM modules live in separate Fedora packages. Listing only gnome-keyring left
+# every pam_* line optional and skipped, so oo7 prompted for a new keyring
+# password on first login instead of creating one with the account password.
+pam_stack=$desktop_overlay/etc/pam.d/greetd
+desktop_manifest=$repo_root/manifests/packages-desktop.txt
+if ! grep -qx 'gnome-keyring-pam' "$desktop_manifest" ||
+   ! grep -qx 'pam_oo7' "$desktop_manifest" ||
+   ! grep -qE '^-auth[[:space:]]+optional[[:space:]]+pam_oo7\.so$' "$pam_stack" ||
+   ! grep -qE '^-session[[:space:]]+optional[[:space:]]+pam_oo7\.so auto_start$' "$pam_stack" ||
+   ! grep -qE '^-auth[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so$' "$pam_stack" ||
+   ! grep -qE '^-session[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so auto_start$' "$pam_stack"; then
+  echo "FAIL the greetd PAM stack's keyring modules are not both packaged and wired" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the greetd PAM stack ships and wires the oo7 and gnome-keyring modules"
+fi
+
 # The identity token this branch retired. Every check below reads it from this
 # one line, so the token assertion can allow that line and nothing else in this
 # file.

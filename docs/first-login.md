@@ -57,5 +57,15 @@ The seed's failure contract is retry on the next boot, because tmpfiles is
 idempotent and the rule runs before greetd. A failed greeter start is visible in
 `systemctl status greetd` and in the greeter's journal.
 
+## The keyring
+
+`/etc/pam.d/greetd` carries optional lines for `pam_oo7` and
+`pam_gnome_keyring`, and the image installs both modules (`pam_oo7` and
+`gnome-keyring-pam`). At login PAM stashes the account password and starts the
+keyring daemons with it, so the first login creates the Login keyring with that
+same password and later logins unlock it. No keyring setup dialog appears. If
+the unlock fails, the keyring daemon's journal line is the evidence and the
+next login retries with the password PAM received.
+
 A real install creates the operator account itself, either in the installer or
 with `useradd -m`. The image never ships a login account or a password.
