@@ -1355,6 +1355,17 @@ else
   echo "ok   the hosted boot budget covers a slow TCG login"
 fi
 
+# Ubuntu 24.04's QEMU 8.2.2 misdecodes VSIB index 4 under TCG, so llvmpipe's
+# AVX2 gather reads the wrong address and the greeter segfaults (run 50184062699).
+# The TCG default must keep AVX2 off; a caller can still override QEMU_CPU.
+if ! grep -qF "cpu='max,-avx2'" "$qemu_lib" ||
+   grep -qE '^[[:space:]]*cpu=max$' "$qemu_lib"; then
+  echo "FAIL the TCG default CPU does not disable AVX2" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   the TCG default CPU disables AVX2 for QEMU 8.2.2's gather bug"
+fi
+
 # The server boot test proves the role against three disk inputs: a data disk
 # labelled ultus-data, no disk, and a disk labelled ultus-data-wrong (#154). A
 # missed wiring drops the third stage into a second copy of the no-disk stage,

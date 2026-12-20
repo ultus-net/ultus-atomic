@@ -17,7 +17,7 @@
 #
 # The caller may set:
 #   QEMU_ACCEL      kvm (default) or tcg; falls back to tcg without /dev/kvm
-#   QEMU_CPU        defaults to host, or max under tcg
+#   QEMU_CPU        defaults to host, or max,-avx2 under tcg
 #   QEMU_SNAPSHOT   1 (default) discards the guest's writes on exit
 #   QEMU_NO_REBOOT  1 (default) stops QEMU when the guest reboots
 #   VNC_DISPLAY     the loopback VNC display, default 1
@@ -103,7 +103,11 @@ vm_start() {
   fi
   cpu=${QEMU_CPU:-host}
   if [[ $accel == tcg && -z ${QEMU_CPU:-} ]]; then
-    cpu=max
+    # Ubuntu 24.04 ships QEMU 8.2.2, whose TCG VSIB decode drops SIB index 4
+    # instead of reading VR4/VR12, so llvmpipe's vpgatherdd gathers from the
+    # wrong address and the greeter dies with SIGSEGV. Disable AVX2 so Mesa
+    # does not emit the gather; the bug is fixed in commit 580e6bbc, after 8.2.
+    cpu='max,-avx2'
   fi
 
   qemu=()
