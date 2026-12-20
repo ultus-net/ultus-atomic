@@ -1366,6 +1366,28 @@ else
   echo "ok   the TCG default CPU disables AVX2 for QEMU 8.2.2's gather bug"
 fi
 
+# Hosted TCG cannot rely on llvmpipe's first frame or a burst on the serial
+# FIFO: run 50681725947 had a live greeter but no session, then its diagnostics
+# dropped leading bytes ("ginctl show-user"). The login stage waits for
+# "greeter initialized", types only the password because the greeter preselects
+# the disk's sole account, allows up to 600s for logind to show the seat
+# session, and spaces serial lines until the shell prompt returns.
+if ! grep -qF 'BOOT_GREETER_READY_WAIT:-600' "$boot_smoke" ||
+   ! grep -qF 'greeter initialized' "$boot_smoke" ||
+   ! grep -qF 'DUX_GREETER_READY' "$boot_smoke" ||
+   ! grep -qF 'if ! vm_type "$test_password" || ! vm_sendkey ret; then' "$boot_smoke" ||
+   ! grep -qF '^ *[^ ]+ +$(id -u) +$(id -un) +seat0 +[0-9]+ +user +tty1' "$boot_smoke" ||
+   ! grep -qF '(greeter_login_wait < 600 ? greeter_login_wait : 600)' "$boot_smoke" ||
+   ! grep -qF 'serial_cmd() {' "$boot_smoke" ||
+   ! grep -qF 'probe_until_ok() {' "$boot_smoke" ||
+   ! grep -qF 'sleep "${QEMU_SERIAL_DELAY:-0.1}"' "$qemu_lib" ||
+   grep -qF 'vm_type "$test_user"' "$boot_smoke"; then
+  echo "FAIL boot-smoke does not wait for greeter readiness, type only the password, space serial writes, or poll the seat session for 600s" >&2
+  failures=$((failures + 1))
+else
+  echo "ok   boot-smoke waits for greeter readiness, types only the password, and spaces serial writes"
+fi
+
 # The server boot test proves the role against three disk inputs: a data disk
 # labelled ultus-data, no disk, and a disk labelled ultus-data-wrong (#154). A
 # missed wiring drops the third stage into a second copy of the no-disk stage,

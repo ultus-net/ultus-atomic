@@ -189,6 +189,10 @@ wait_for() {
 
 serial_write() {
   printf '%s\n' "$1" >&7
+  # A burst of console writes overruns the serial FIFO under TCG: run
+  # 50681725947 dropped leading bytes from diagnostic commands sent this way,
+  # turning journalctl into urnalctl. Leave the guest time to drain each line.
+  sleep "${QEMU_SERIAL_DELAY:-0.1}"
 }
 
 # Send one key press to the guest's emulated keyboard through the human monitor.

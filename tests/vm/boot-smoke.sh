@@ -15,10 +15,12 @@
 # TEST_USER and TEST_PASSWORD must be exported to this script. Set BOOT_LOGIN=0
 # for a disk built with NO_TEST_USER=1.
 #
-# The login stage drives two logins. First it types the account and password into
-# the graphical greeter over QEMU's monitor, so the Wayland session under test is
-# the one greetd started. It then logs in on the serial console and asserts the
-# compositor and the shell from the account's own user manager.
+# The login stage drives two logins. First it waits for the graphical greeter to
+# finish its first frame, then types the account's password into it over QEMU's
+# monitor, so the Wayland session under test is the one greetd started (the
+# greeter preselects the sole cached account and focuses its password field).
+# It then logs in on the serial console and asserts the compositor and the shell
+# from the account's own user manager.
 #
 #   tests/vm/boot-smoke.sh [disk.qcow2] [boot.log]
 
@@ -73,6 +75,42 @@ fi
 
 vm_start
 
+# Send one shell command and wait for the prompt before the next line. A hosted
+# TCG guest can lag behind the serial console; queuing commands while one still
+# runs makes the shell's line editor drop leading bytes from the next line.
+serial_cmd() {
+  local before deadline
+  before=$(stat -c %s "$log" 2>/dev/null || echo 0)
+  serial_write "$1"
+  deadline=$((SECONDS + ${2:-60}))
+  while ((SECONDS < deadline)); do
+    if tail -c "+$((before + 1))" "$log" 2>/dev/null | grep -aFq "${test_user}@"; then
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 1
+    fi
+    sleep 1
+  done
+  echo "warning: no shell prompt after ${2:-60}s for: $1" >&2
+  return 0
+}
+
+# Poll a serial probe until it prints marker:ok. Under TCG the user units start
+# after logind creates the seat session, and llvmpipe can delay the shell's
+# first frame, so one probe taken at session creation races the units.
+probe_until_ok() {
+  local marker=$1 command=$2 deadline=$3
+  while ((SECONDS < deadline)); do
+    serial_cmd "$command" 60 || return 1
+    if wait_for "${marker}:ok" 5; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 # A hosted TCG boot can stop printing to the serial console while the system
 # keeps working. The log line is the fast signal; the live session is the
 # primary signal and logind reports it after login. These probes run once a
@@ -81,15 +119,15 @@ vm_start
 dump_greeter_diagnostics() {
   echo "collecting greeter diagnostics on the serial console" >&2
   serial_write 'echo DUX_DIAG_BEGIN'
-  serial_write "ps -eo user,pid,ppid,stat,wchan:20,comm | grep -E 'greetd|noctalia|umbriel|niri' | head -20"
-  serial_write 'systemctl --no-pager status greetd | head -15'
-  serial_write 'journalctl -b -u greetd --no-pager 2>&1 | tail -20'
-  serial_write 'journalctl -b -u systemd-logind --no-pager 2>&1 | tail -20'
-  serial_write 'loginctl list-sessions --no-legend'
-  serial_write "loginctl show-user ${test_user} -p Linger -p State -p Sessions"
-  serial_write 'ps -eo pid,ppid,user,sid,tty,comm --forest | head -25'
-  serial_write 'ls -l /dev/dri'
-  serial_write 'systemctl --failed --no-pager'
+  serial_cmd "ps -eo user,pid,ppid,stat,wchan:20,comm | grep -E 'greetd|noctalia|umbriel|niri' | head -20"
+  serial_cmd 'systemctl --no-pager status greetd | head -15'
+  serial_cmd 'journalctl -b -u greetd --no-pager 2>&1 | tail -20'
+  serial_cmd 'journalctl -b -u systemd-logind --no-pager 2>&1 | tail -20'
+  serial_cmd 'loginctl list-sessions --no-legend'
+  serial_cmd "loginctl show-user ${test_user} -p Linger -p State -p Sessions"
+  serial_cmd 'ps -eo pid,ppid,user,sid,tty,comm --forest | head -25'
+  serial_cmd 'ls -l /dev/dri'
+  serial_cmd 'systemctl --failed --no-pager'
   serial_write 'printf "DUX_DIAG_END:%s\n" ok'
   wait_for 'DUX_DIAG_END:ok' 60 || echo "diagnostics did not finish in 60s" >&2
   # The reader writes console output to the log asynchronously, and the failure
@@ -142,37 +180,57 @@ if [[ $greeter_logged == 1 ]] && grep -qE 'Stopped .*session-c[0-9]+\.scope' "$l
 fi
 
 if [[ $login == 1 ]]; then
-  # Log in at the graphical greeter. The greeter opens a user field, then a
-  # password field; the focus delay covers a slow TCG repaint between the two.
-  # A login through the greeter is the only way to prove the session entry,
-  # greetd, the compositor and the shell work together.
-  greeter_login_wait=${BOOT_GREETER_LOGIN_WAIT:-$timeout_s}
-  greeter_focus_delay=${BOOT_GREETER_FOCUS_DELAY:-10}
-  if ! vm_type "$test_user" || ! vm_sendkey ret; then
-    echo "boot failed: the QEMU monitor could not type into the greeter" >&2
+  if ! serial_login; then
+    tail -20 "$log" >&2 || true
+    exit 1
+  fi
+
+  # Under TCG, llvmpipe's first frame can take minutes: the greeter's window
+  # does not exist until "greeter initialized" reaches the journal, and keys
+  # sent before then are dropped. Run 50681725947 had a healthy greeter process
+  # but typed into an empty seat and never saw a session. The console shell
+  # reads the greeter's unit logs because make-disk adds the test account to
+  # systemd-journal. Wait for the readiness line before typing credentials.
+  greeter_ready_wait=${BOOT_GREETER_READY_WAIT:-600}
+  ready_probe='printf "DUX_GREETER_READY:%s\n" "$(journalctl -b _UID=$(id -u greetd) --no-pager 2>/dev/null | grep -q "greeter initialized" && echo ok || echo wait)"'
+  ready_ok=0
+  ready_deadline=$((SECONDS + greeter_ready_wait))
+  while ((SECONDS < ready_deadline)); do
+    serial_write "$ready_probe"
+    if wait_for 'DUX_GREETER_READY:ok' 10; then
+      ready_ok=1
+      break
+    fi
+  done
+  if ((ready_ok == 0)); then
+    echo "boot failed: the greeter did not finish initializing in ${greeter_ready_wait}s" >&2
     dump_greeter_diagnostics
     exit 1
   fi
-  sleep "$greeter_focus_delay"
+
+  # Log in at the graphical greeter. noctalia-greeter shows one cached account
+  # and focuses its password field, so the test disk's single account is already
+  # selected; typing the account name would submit it as the password and fail
+  # PAM with a 5-byte token. Type only the password. A login through the greeter
+  # is the only way to prove the session entry, greetd, the compositor and the
+  # shell work together.
+  greeter_login_wait=${BOOT_GREETER_LOGIN_WAIT:-$timeout_s}
   if ! vm_type "$test_password" || ! vm_sendkey ret; then
     echo "boot failed: the QEMU monitor could not type into the greeter" >&2
     dump_greeter_diagnostics
     exit 1
   fi
 
-  if ! serial_login; then
-    tail -20 "$log" >&2 || true
-    exit 1
-  fi
-
   # The greeter session's proof is logind, not a console message: this base does
   # not print logind's "New session" line to the serial console. Poll for the
-  # test account's session on the greeter's seat and VT after the credentials
-  # were typed. Columns are id, uid, user, seat, leader, class, tty, idle, since,
-  # so the leader and class sit between the seat and the tty.
-  graphical_probe='printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^[^ ]+ +$(id -u) +$(id -un) +seat0 +[0-9]+ +user +tty1( |$)" && echo ok || echo missing)"'
+  # test account's session on the greeter's seat and VT after the password was
+  # typed. Columns are id, uid, user, seat, leader, class, tty, idle, since, so
+  # the leader and class sit between the seat and the tty; loginctl right-aligns
+  # the session id, so allow leading spaces. Software GL under TCG can take
+  # minutes to process the queued keys and start the session.
+  graphical_probe='printf "DUX_GRAPHICAL_SESSION:%s\n" "$(loginctl list-sessions --no-legend | grep -qE "^ *[^ ]+ +$(id -u) +$(id -un) +seat0 +[0-9]+ +user +tty1( |$)" && echo ok || echo missing)"'
   graphical_ok=0
-  poll_deadline=$((SECONDS + (greeter_login_wait < 120 ? greeter_login_wait : 120)))
+  poll_deadline=$((SECONDS + (greeter_login_wait < 600 ? greeter_login_wait : 600)))
   while ((SECONDS < poll_deadline)); do
     serial_write "$graphical_probe"
     if wait_for 'DUX_GRAPHICAL_SESSION:ok' 5; then
@@ -187,32 +245,43 @@ if [[ $login == 1 ]]; then
     exit 1
   fi
 
-  serial_write 'printf "DUX_USER:%s\n" "$(id -un)"'
-  serial_write 'loginctl list-sessions --no-legend | grep -q "$(id -un)" && printf "DUX_SESSION:%s\n" ok || printf "DUX_SESSION:%s\n" missing'
-  serial_write 'test -e /dev/dri/renderD128 && printf "DUX_RENDER:%s\n" ok || printf "DUX_RENDER:%s\n" none'
-  serial_write 'echo "DUX_GREETER_GROUPS:$(id -nG greetd | tr " " ",")"'
+  serial_cmd 'printf "DUX_USER:%s\n" "$(id -un)"'
+  serial_cmd 'loginctl list-sessions --no-legend | grep -q "$(id -un)" && printf "DUX_SESSION:%s\n" ok || printf "DUX_SESSION:%s\n" missing'
+  serial_cmd 'test -e /dev/dri/renderD128 && printf "DUX_RENDER:%s\n" ok || printf "DUX_RENDER:%s\n" none'
+  serial_cmd 'echo "DUX_GREETER_GROUPS:$(id -nG greetd | tr " " ",")"'
   # The state directory is 0750 greetd, so the test account can read the
   # directory's own context but cannot look up the seed inside it. The tmpfiles
   # Z rule relabels the whole tree from the same fcontext.local rule the build
   # asserts for sync.toml, so the directory context proves the relabel ran.
-  serial_write 'printf "DUX_GREETER_LABEL:%s\n" "$(stat -c %C /var/lib/noctalia-greeter 2>/dev/null)"'
-  serial_write 'echo "DUX_KARGS:$(ls /usr/lib/bootc/kargs.d/ | tr "\n" ",")"'
+  serial_cmd 'printf "DUX_GREETER_LABEL:%s\n" "$(stat -c %C /var/lib/noctalia-greeter 2>/dev/null)"'
+  serial_cmd 'echo "DUX_KARGS:$(ls /usr/lib/bootc/kargs.d/ | tr "\n" ",")"'
   # bootc-image-builder defaults the root to twice the container image, about
   # 11 GiB, and first-boot data fills that. Require the 40 GiB test-disk root.
-  serial_write 'printf "DUX_ROOT_SIZE:%s\n" "$([ "$(df -B1 --output=size /var 2>/dev/null | tail -1)" -ge 32212254720 ] && echo ok || echo small)"'
-  serial_write 'echo "DUX_DEPLOYMENT:$(ostree admin status 2>/dev/null | head -2 | tr "\n" " ")"'
+  serial_cmd 'printf "DUX_ROOT_SIZE:%s\n" "$([ "$(df -B1 --output=size /var 2>/dev/null | tail -1)" -ge 32212254720 ] && echo ok || echo small)"'
+  serial_cmd 'echo "DUX_DEPLOYMENT:$(ostree admin status 2>/dev/null | head -2 | tr "\n" " ")"'
   # The graphical login and this console login share one user manager, so the
   # compositor's and the shell's units answer here. The seat0/tty1 probe above
   # proved the greeter took the keyboard, authenticated, and put the session on
-  # its own VT rather than this serial console. niri stays selectable as the
-  # backup session.
-  serial_write 'printf "DUX_UMBRIEL_UNIT:%s\n" "$(systemctl --user is-active umbriel.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
-  serial_write 'printf "DUX_NOCTALIA_UNIT:%s\n" "$(systemctl --user is-active noctalia.service 2>/dev/null | grep -qx active && echo ok || echo missing)"'
-  serial_write 'printf "DUX_UMBRIEL_PROC:%s\n" "$(pgrep -x umbriel >/dev/null && echo ok || echo missing)"'
-  serial_write 'printf "DUX_NOCTALIA_PROC:%s\n" "$(pgrep -x noctalia >/dev/null && echo ok || echo missing)"'
-  serial_write 'printf "DUX_NIRI_BACKUP:%s\n" "$(test -f /usr/share/wayland-sessions/niri.desktop && echo ok || echo missing)"'
-  serial_write 'printf "DUX_LUCIOLE:%s\n" "$(test -x /usr/bin/luciole && grep -qxF "inode/directory=dev.noctalia.luciole.desktop;" /etc/xdg/mimeapps.list && echo ok || echo missing)"'
-  serial_write 'printf "DUX_PROBE_END:%s\n" ok'
+  # its own VT rather than this serial console. Poll until both units and
+  # processes are up, because llvmpipe's first frame under TCG can delay the
+  # shell after logind has already created the session. niri stays selectable as
+  # the backup session.
+  units_deadline=$((SECONDS + timeout_s))
+  probe_until_ok DUX_UMBRIEL_UNIT \
+    'printf "DUX_UMBRIEL_UNIT:%s\n" "$(systemctl --user is-active umbriel.service 2>/dev/null | grep -qx active && echo ok || echo missing)"' \
+    "$units_deadline" || true
+  probe_until_ok DUX_NOCTALIA_UNIT \
+    'printf "DUX_NOCTALIA_UNIT:%s\n" "$(systemctl --user is-active noctalia.service 2>/dev/null | grep -qx active && echo ok || echo missing)"' \
+    "$units_deadline" || true
+  probe_until_ok DUX_UMBRIEL_PROC \
+    'printf "DUX_UMBRIEL_PROC:%s\n" "$(pgrep -x umbriel >/dev/null && echo ok || echo missing)"' \
+    "$units_deadline" || true
+  probe_until_ok DUX_NOCTALIA_PROC \
+    'printf "DUX_NOCTALIA_PROC:%s\n" "$(pgrep -x noctalia >/dev/null && echo ok || echo missing)"' \
+    "$units_deadline" || true
+  serial_cmd 'printf "DUX_NIRI_BACKUP:%s\n" "$(test -f /usr/share/wayland-sessions/niri.desktop && echo ok || echo missing)"'
+  serial_cmd 'printf "DUX_LUCIOLE:%s\n" "$(test -x /usr/bin/luciole && grep -qxF "inode/directory=dev.noctalia.luciole.desktop;" /etc/xdg/mimeapps.list && echo ok || echo missing)"'
+  serial_cmd 'printf "DUX_PROBE_END:%s\n" ok'
 
   if ! wait_for "DUX_USER:${test_user}" 20; then
     echo "login failed: ${test_user} did not reach a shell" >&2
