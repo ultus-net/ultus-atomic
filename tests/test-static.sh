@@ -1366,12 +1366,15 @@ else
   echo "ok   the TCG default CPU disables AVX2 for QEMU 8.2.2's gather bug"
 fi
 
-# Hosted TCG cannot rely on llvmpipe's first frame or a burst on the serial
-# FIFO: run 50681725947 had a live greeter but no session, then its diagnostics
-# dropped leading bytes ("ginctl show-user"). The login stage waits for
-# "greeter initialized", types only the password because the greeter preselects
-# the disk's sole account, allows up to 600s for logind to show the seat
-# session, and spaces serial lines until the shell prompt returns.
+# Hosted TCG cannot rely on llvmpipe's first frame, a monitor socket closed
+# immediately, or serial commands queued before the previous one finishes: run
+# 50681725947 typed the account name as the password, run 50696223773 lost the
+# password because QEMU 8.2.2 dropped monitor commands on immediate close and
+# dropped leading bytes when prompt matching queued the next serial line early.
+# The login stage waits for "greeter initialized", types only the password
+# because the greeter preselects the disk's sole account, allows up to 600s for
+# logind to show the seat session, holds the monitor socket open after sendkey,
+# and waits for a completion marker before the next serial line.
 if ! grep -qF 'BOOT_GREETER_READY_WAIT:-600' "$boot_smoke" ||
    ! grep -qF 'greeter initialized' "$boot_smoke" ||
    ! grep -qF 'DUX_GREETER_READY' "$boot_smoke" ||
@@ -1380,12 +1383,15 @@ if ! grep -qF 'BOOT_GREETER_READY_WAIT:-600' "$boot_smoke" ||
    ! grep -qF '(greeter_login_wait < 600 ? greeter_login_wait : 600)' "$boot_smoke" ||
    ! grep -qF 'serial_cmd() {' "$boot_smoke" ||
    ! grep -qF 'probe_until_ok() {' "$boot_smoke" ||
+   ! grep -qF "serial_write \"printf '%s%s\\n' DUX_SERIAL_ DONE\"" "$boot_smoke" ||
+   ! grep -qF "grep -aFq 'DUX_SERIAL_DONE'" "$boot_smoke" ||
+   ! grep -qF 'sleep "${QEMU_MONITOR_DELAY:-0.2}"' "$qemu_lib" ||
    ! grep -qF 'sleep "${QEMU_SERIAL_DELAY:-0.1}"' "$qemu_lib" ||
    grep -qF 'vm_type "$test_user"' "$boot_smoke"; then
-  echo "FAIL boot-smoke does not wait for greeter readiness, type only the password, space serial writes, or poll the seat session for 600s" >&2
+  echo "FAIL boot-smoke does not wait for greeter readiness, type only the password, hold the monitor open, wait for serial completion, or poll the seat session for 600s" >&2
   failures=$((failures + 1))
 else
-  echo "ok   boot-smoke waits for greeter readiness, types only the password, and spaces serial writes"
+  echo "ok   boot-smoke waits for greeter readiness, types only the password, holds the monitor open and waits for serial completion"
 fi
 
 # The server boot test proves the role against three disk inputs: a data disk

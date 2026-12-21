@@ -22,6 +22,7 @@
 #   QEMU_NO_REBOOT  1 (default) stops QEMU when the guest reboots
 #   VNC_DISPLAY     the loopback VNC display, default 1
 #   QEMU_MONITOR_PORT the loopback human monitor, default 4446
+#   QEMU_MONITOR_DELAY hold the monitor socket open after a command, default 0.2
 
 # Initialised here so a caller that appends to it works under `set -u`.
 qemu_extra_drives=()
@@ -196,16 +197,22 @@ serial_write() {
 }
 
 # Send one key press to the guest's emulated keyboard through the human monitor.
-# Each command opens its own loopback connection, so a failed monitor fails the
-# step instead of hanging. sendkey takes QEMU key names: a letter, a digit, or a
-# named key such as ret, minus, or dot.
+# Hold the connection open after writing: QEMU 8.2.2 drops a monitor command if
+# the client closes the socket before its main loop reads it, so an immediate
+# /dev/tcp close lost every key in run 50696223773 and the greeter never saw the
+# password. Each command opens its own loopback connection, so a failed monitor
+# fails the step instead of hanging. sendkey takes QEMU key names: a letter, a
+# digit, or a named key such as ret, minus, or dot.
 vm_sendkey() {
   local key
   for key in "$@"; do
-    printf 'sendkey %s\n' "$key" >"/dev/tcp/127.0.0.1/${monitor_port}" || {
+    if ! {
+      printf 'sendkey %s\n' "$key"
+      sleep "${QEMU_MONITOR_DELAY:-0.2}"
+    } >"/dev/tcp/127.0.0.1/${monitor_port}" 2>/dev/null; then
       echo "the QEMU monitor did not accept sendkey ${key} on port ${monitor_port}" >&2
       return 1
-    }
+    fi
     sleep "${QEMU_KEY_DELAY:-0.4}"
   done
 }

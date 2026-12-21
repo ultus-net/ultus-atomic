@@ -15,12 +15,12 @@
 # TEST_USER and TEST_PASSWORD must be exported to this script. Set BOOT_LOGIN=0
 # for a disk built with NO_TEST_USER=1.
 #
-# The login stage drives two logins. First it waits for the graphical greeter to
-# finish its first frame, then types the account's password into it over QEMU's
-# monitor, so the Wayland session under test is the one greetd started (the
-# greeter preselects the sole cached account and focuses its password field).
-# It then logs in on the serial console and asserts the compositor and the shell
-# from the account's own user manager.
+# The login stage drives two logins. It logs in on the serial console, reads the
+# greeter account's journal to wait for the graphical greeter's first frame, then
+# types the account's password into it over QEMU's monitor, so the Wayland
+# session under test is the one greetd started (the greeter preselects the sole
+# cached account and focuses its password field). It then asserts the compositor
+# and the shell from the account's own user manager.
 #
 #   tests/vm/boot-smoke.sh [disk.qcow2] [boot.log]
 
@@ -75,16 +75,19 @@ fi
 
 vm_start
 
-# Send one shell command and wait for the prompt before the next line. A hosted
-# TCG guest can lag behind the serial console; queuing commands while one still
-# runs makes the shell's line editor drop leading bytes from the next line.
+# Send one shell command and wait for a completion marker before the next line.
+# A hosted TCG guest can lag behind the serial console, and matching the prompt
+# races the prompt that precedes the command: run 50696223773 queued the next
+# line while the previous command still ran and lost leading bytes. Print the
+# marker through a split format so the echoed command line cannot match it.
 serial_cmd() {
   local before deadline
   before=$(stat -c %s "$log" 2>/dev/null || echo 0)
   serial_write "$1"
+  serial_write "printf '%s%s\n' DUX_SERIAL_ DONE"
   deadline=$((SECONDS + ${2:-60}))
   while ((SECONDS < deadline)); do
-    if tail -c "+$((before + 1))" "$log" 2>/dev/null | grep -aFq "${test_user}@"; then
+    if tail -c "+$((before + 1))" "$log" 2>/dev/null | grep -aFq 'DUX_SERIAL_DONE'; then
       return 0
     fi
     if ! kill -0 "$pid" 2>/dev/null; then
@@ -92,7 +95,7 @@ serial_cmd() {
     fi
     sleep 1
   done
-  echo "warning: no shell prompt after ${2:-60}s for: $1" >&2
+  echo "warning: no command completion after ${2:-60}s for: $1" >&2
   return 0
 }
 
