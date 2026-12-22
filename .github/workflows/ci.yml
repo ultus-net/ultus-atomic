@@ -334,8 +334,8 @@ jobs:
           if-no-files-found: ignore
 
       - name: Vulnerability scan
-        # Blocking: .trivyignore holds the triaged duxlabs Go-binary findings
-        # and every entry expires, so a stale ignore reds the scan (#3).
+        # Blocking: .trivyignore holds the triaged findings and every entry
+        # expires, so a stale ignore reds the scan (#3).
         # A pinned container avoids the action's unpinned setup-trivy dependency.
         run: |
           podman run --rm -v "$PWD:/src:ro" -w /src \

@@ -1,0 +1,17 @@
+[Unit]
+Description=Noctalia Wayland shell
+Documentation=https://github.com/noctalia-dev/noctalia
+ConditionUser=!root
+ConditionUser=!greetd
+PartOf=graphical-session.target
+Before=graphical-session.target
+After=umbriel.service
+After=niri.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/noctalia
+Restart=on-failure
+
+[Install]
+WantedBy=umbriel-session.target

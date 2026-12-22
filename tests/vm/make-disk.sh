@@ -24,8 +24,8 @@ set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 image=${1:-localhost/ultus-atomic:dev}
 out=${2:-$repo_root/output}
-test_user=${TEST_USER:-dux}
-test_password=${TEST_PASSWORD:-dux-test}
+test_user=${TEST_USER:-ultus}
+test_password=${TEST_PASSWORD:-ultus-test}
 # DATA_ONLY=1 writes the data disk and nothing else, so the boot test's negative
 # control costs seconds instead of a second bootc-image-builder run.
 data_only=${DATA_ONLY:-0}
@@ -75,21 +75,32 @@ trap 'rm -rf "$config_dir"' EXIT
 {
   echo '[customizations.kernel]'
   echo 'append = "systemd.default_device_timeout_sec=180 console=ttyS0,115200"'
+  # bootc-image-builder sizes the root at twice the container image, about
+  # 11 GiB, which the first-boot Flatpaks, Homebrew, npm and browser profiles
+  # fill. Ask for the same 40 GiB root as the documented to-disk install.
+  echo '[[customizations.filesystem]]'
+  echo 'mountpoint = "/"'
+  echo 'minsize = "40 GiB"'
   if ((with_test_user)); then
     echo '[[customizations.user]]'
     printf 'name = "%s"\n' "$test_user"
     printf 'password = "%s"\n' "$test_password"
+    # The boot test reads the greeter's journal to diagnose a failed login, and
+    # an unprivileged account cannot. The server probes also need wheel. Both
+    # groups land on the throwaway disk only; the image ships no account.
     if [[ $server_disk == 1 ]]; then
-      echo 'groups = ["wheel"]'
+      echo 'groups = ["wheel", "systemd-journal"]'
+    else
+      echo 'groups = ["systemd-journal"]'
     fi
   fi
 } >"$config_dir/config.toml"
 config_args=(-v "$config_dir/config.toml:/config.toml:ro")
 if ((with_test_user)); then
   if [[ $server_disk == 1 ]]; then
-    echo "test account: $test_user (wheel, for the server probes)" >&2
+    echo "test account: $test_user (wheel and systemd-journal, for the server probes)" >&2
   else
-    echo "test account: $test_user (no admin groups)" >&2
+    echo "test account: $test_user (systemd-journal, no admin groups)" >&2
   fi
 fi
 

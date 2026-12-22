@@ -216,9 +216,9 @@ If you already run the image under its previous name, switch once to the renamed
 sudo bootc switch --apply ghcr.io/ultus-net/ultus-atomic:latest
 ```
 
-A switch changes the booted image, not the files under `/etc`, because an upgrade preserves that tree. The new image ships `/usr/lib/tmpfiles.d/ultus-atomic-upgrade.conf`, which removes the three entries the earlier image identity wrote there: its message-of-the-day file, and the two user-unit links its preset made in `graphical-session-pre.target.wants/`, which would dangle once the units are renamed. `systemd-tmpfiles-setup.service` runs `systemd-tmpfiles --create --remove --boot` before `sysinit.target` on every boot, so the rule takes effect on the first boot of the new image and stays harmless after it. The image's own preset owns the current user units.
+A switch changes the booted image, not the files under `/etc`, because an upgrade preserves that tree. The new image ships `/usr/lib/tmpfiles.d/ultus-atomic-upgrade.conf`, which removes the five entries earlier images wrote there: the previous name's message-of-the-day file and its two user-unit links, and the two user-unit links the retired desktop preset made in `graphical-session-pre.target.wants/`, all of which would dangle once their units are gone. `systemd-tmpfiles-setup.service` runs `systemd-tmpfiles --create --remove --boot` before `sysinit.target` on every boot, so the rule takes effect on the first boot of the new image and stays harmless after it. The image's own preset owns the current user units.
 
-The first-login completion marker moves to the new identity's directory under `~/.local/state/`. An existing account has no marker at the new path, so the setup runs once more; `dms setup --skip-existing` leaves an existing config alone.
+The desktop no longer provisions a home on first login: Umbriel and Noctalia read the image defaults under `/etc/xdg`, so the swap writes nothing new and leaves whatever an account already wrote. A leftover completion marker or DMS state under `~/.local/state` is inert, and the user can delete it.
 
 ## Sources
 

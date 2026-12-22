@@ -17,10 +17,12 @@
 #
 # The caller may set:
 #   QEMU_ACCEL      kvm (default) or tcg; falls back to tcg without /dev/kvm
-#   QEMU_CPU        defaults to host, or max under tcg
+#   QEMU_CPU        defaults to host, or max,-avx2 under tcg
 #   QEMU_SNAPSHOT   1 (default) discards the guest's writes on exit
 #   QEMU_NO_REBOOT  1 (default) stops QEMU when the guest reboots
 #   VNC_DISPLAY     the loopback VNC display, default 1
+#   QEMU_MONITOR_PORT the loopback human monitor, default 4446
+#   QEMU_MONITOR_DELAY hold the monitor socket open after a command, default 0.2
 
 # Initialised here so a caller that appends to it works under `set -u`.
 qemu_extra_drives=()
@@ -102,7 +104,11 @@ vm_start() {
   fi
   cpu=${QEMU_CPU:-host}
   if [[ $accel == tcg && -z ${QEMU_CPU:-} ]]; then
-    cpu=max
+    # Ubuntu 24.04 ships QEMU 8.2.2, whose TCG VSIB decode drops SIB index 4
+    # instead of reading VR4/VR12, so llvmpipe's vpgatherdd gathers from the
+    # wrong address and the greeter dies with SIGSEGV. Disable AVX2 so Mesa
+    # does not emit the gather; the bug is fixed in commit 580e6bbc, after 8.2.
+    cpu='max,-avx2'
   fi
 
   qemu=()
@@ -119,6 +125,11 @@ vm_start() {
   qemu+=(-drive "file=$disk,if=virtio,format=qcow2")
   qemu+=(-nic "user,model=virtio-net-pci")
   qemu+=("${display_args[@]}")
+  # The human monitor on loopback is how a test types into a graphical greeter:
+  # sendkey injects into the emulated keyboard, and the guest's libinput delivers
+  # it to the focused Wayland client.
+  monitor_port=${QEMU_MONITOR_PORT:-4446}
+  qemu+=(-monitor "tcp:127.0.0.1:${monitor_port},server,nowait")
   qemu+=(-serial "pipe:$run_dir/serial")
   # -no-reboot turns a guest reboot into a QEMU exit. A test that reboots the
   # guest clears it so the second boot happens in the same run.
@@ -179,6 +190,49 @@ wait_for() {
 
 serial_write() {
   printf '%s\n' "$1" >&7
+  # A burst of console writes overruns the serial FIFO under TCG: run
+  # 50681725947 dropped leading bytes from diagnostic commands sent this way,
+  # turning journalctl into urnalctl. Leave the guest time to drain each line.
+  sleep "${QEMU_SERIAL_DELAY:-0.1}"
+}
+
+# Send one key press to the guest's emulated keyboard through the human monitor.
+# Hold the connection open after writing: QEMU 8.2.2 drops a monitor command if
+# the client closes the socket before its main loop reads it, so an immediate
+# /dev/tcp close lost every key in run 50696223773 and the greeter never saw the
+# password. Each command opens its own loopback connection, so a failed monitor
+# fails the step instead of hanging. sendkey takes QEMU key names: a letter, a
+# digit, or a named key such as ret, minus, or dot.
+vm_sendkey() {
+  local key
+  for key in "$@"; do
+    if ! {
+      printf 'sendkey %s\n' "$key"
+      sleep "${QEMU_MONITOR_DELAY:-0.2}"
+    } >"/dev/tcp/127.0.0.1/${monitor_port}" 2>/dev/null; then
+      echo "the QEMU monitor did not accept sendkey ${key} on port ${monitor_port}" >&2
+      return 1
+    fi
+    sleep "${QEMU_KEY_DELAY:-0.4}"
+  done
+}
+
+# Type a string of letters, digits, hyphens, and dots, one key at a time.
+vm_type() {
+  local text=$1 index char key
+  for ((index = 0; index < ${#text}; index++)); do
+    char=${text:index:1}
+    case $char in
+      [a-z0-9]) key=$char ;;
+      -) key='minus' ;;
+      .) key='dot' ;;
+      *)
+        echo "vm_type cannot type '${char}'" >&2
+        return 1
+        ;;
+    esac
+    vm_sendkey "$key" || return 1
+  done
 }
 
 serial_login() {

@@ -6,37 +6,8 @@
 # run 42929872025, and the GHSA was HIGH in run 42943934549. An ignored
 # CRITICAL would not be caught by the gate, so never add one here.
 
-# usr/bin/cosign-linux-amd64 and usr/bin/dms (golang.org/x/net/html, fixed 0.62.0)
+# usr/bin/cosign-linux-amd64 (golang.org/x/net/html, fixed 0.62.0)
 CVE-2026-78661 exp:2027-02-11
-
-# usr/bin/dsearch, duxlabs COPR Go build (Go stdlib 1.27.3+, golang.org/x/text
-# 0.41.0, golang.org/x/crypto 0.55.0, golang.org/x/mod 0.40.0, x/net 0.60.0)
-CVE-2026-111943 exp:2027-02-11
-CVE-2026-25679 exp:2027-02-11
-CVE-2026-27137 exp:2027-02-11
-CVE-2026-27145 exp:2027-02-11
-CVE-2026-32280 exp:2027-02-11
-CVE-2026-32281 exp:2027-02-11
-CVE-2026-32283 exp:2027-02-11
-CVE-2026-33810 exp:2027-02-11
-CVE-2026-33811 exp:2027-02-11
-CVE-2026-33814 exp:2027-02-11
-CVE-2026-33818 exp:2027-02-11
-CVE-2026-39820 exp:2027-02-11
-CVE-2026-39821 exp:2027-02-11
-CVE-2026-39822 exp:2027-02-11
-CVE-2026-39836 exp:2027-02-11
-CVE-2026-42499 exp:2027-02-11
-CVE-2026-42504 exp:2027-02-11
-CVE-2026-46600 exp:2027-02-11
-CVE-2026-56853 exp:2027-02-11
-CVE-2026-56858 exp:2027-02-11
-CVE-2026-56859 exp:2027-02-11
-CVE-2026-56860 exp:2027-02-11
-CVE-2026-56862 exp:2027-02-11
-CVE-2026-78667 exp:2027-02-11
-CVE-2026-78669 exp:2027-02-11
-CVE-2026-97031 exp:2027-02-11
 
 # sysroot/ostree/repo/objects copies of the base Go binaries (podman 6.0.0,
 # grpc 1.83.1 and 1.82.1 for the GHSA, go-jose 4.1.6, moby/go-archive 0.3.0)
@@ -51,10 +22,3 @@ CVE-2026-56865 exp:2027-02-11
 CVE-2026-57231 exp:2027-02-11
 CVE-2026-84304 exp:2027-02-11
 CVE-2026-84445 exp:2027-02-11
-
-# usr/bin/dms, usr/bin/dfiles, usr/bin/dsearch and the ostree objects that
-# carry them, duxlabs COPR Go builds (Go stdlib 1.27.1, 1.27rc2 and 1.27.3,
-# fixed 1.27.4). The advisory needs an HTTP/1 server, and these binaries are
-# not network servers on this image, but the gate is severity-based. Only the
-# upstream rebuild clears it. Reported in run 44668700473.
-CVE-2026-97054 exp:2027-02-11

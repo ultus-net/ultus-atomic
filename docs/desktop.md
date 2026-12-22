@@ -10,7 +10,7 @@ The desktop is two paths and nothing else:
 | Path | Holds |
 |---|---|
 | `manifests/packages-desktop.txt` | every package only the desktop needs: compositor, shell, greeter, terminal, the shell's helper applications |
-| `modules/desktop/` | every file only the desktop needs: its units, user preset, portal configuration, session and greeter seeds, tmpfiles rule, first-login condition, and its build-time step |
+| `modules/desktop/` | every file only the desktop needs: its units, user preset, portal configuration, session and greeter seeds, tmpfiles rule, session defaults, and its build-time step |
 
 `modules/desktop/` mirrors `/`, and the shared build copies each `modules/*/`
 tree onto `/` after the shared overlay. Its paths are therefore the image's
@@ -23,10 +23,12 @@ The shared build knows two facts about modules: any `modules/*/` tree is copied
 onto `/`, and any module may ship build steps under
 `/usr/libexec/ultus-atomic/build.d/`, which it runs in name order. It names no
 desktop package, unit or command. The desktop's step is
-`modules/desktop/usr/libexec/ultus-atomic/build.d/50-desktop.sh`: it enables the
-module's repositories, installs `manifests/packages-desktop.txt` through
-`build/manifest.sh`, applies the user presets, asserts the module's own wiring,
-disables the repositories from an exit trap and enables the greeter.
+`modules/desktop/usr/libexec/ultus-atomic/build.d/50-desktop.sh`: it bootstraps
+the module's third-party repository, pins its signing key, installs
+`manifests/packages-desktop.txt` through `build/manifest.sh`, applies the user
+presets, validates the shipped session defaults with the shipped binaries,
+asserts the module's own wiring, disables the repository from an exit trap and
+enables the greeter.
 
 ## Swapping the desktop
 
@@ -36,13 +38,14 @@ A swap replaces four paths:
 2. `modules/desktop/`: delete the old subtree and add the new desktop's files at
    the same relative paths.
 3. `modules/desktop/usr/libexec/ultus-atomic/build.d/50-desktop.sh`: the new
-   desktop's build step. Enable its repositories, install its manifest, apply its
-   presets, assert its wiring, then enable its greeter, with an exit trap that
-   disables the repositories on every path, so a failed build cannot commit a
-   layer with third-party repositories enabled.
-4. `tests/test-static.sh` and `docs/first-login.md`: the module's fixtures (the
-   product-name list the leak check uses and the first-login cases) and the
-   description of what a first login does.
+   desktop's build step. Bootstrap its repositories with a pinned signing key,
+   install its manifest, apply its presets, validate its shipped defaults,
+   assert its wiring, then enable its greeter, with an exit trap that disables
+   the repositories on every path, so a failed build cannot commit a layer with
+   third-party repositories enabled.
+4. `tests/test-static.sh`, `tests/verify-image.sh` and `docs/first-login.md`: the
+   module's fixtures (the product-name list the leak check uses and the session
+   seeds) and the description of what a login starts.
 
 Nothing outside those paths changes. `/etc/dnf/dnf.conf`, the firewalld zone,
 the plymouth kargs, `/etc/motd.d`, the os-release identity, the RPM Fusion
@@ -58,15 +61,22 @@ product, so these survive a swap:
   `Containerfile` or `tests/verify-image.sh`;
 - every user unit in the module refuses root and the greeter account, and is
   ordered before the session;
-- one user unit gates first-login setup on an executable condition, has a start
-  timeout, and writes a completion marker;
-- the greeter seed is JSON that names a session;
+- the unit the module's user preset enables installs into a session target;
+- the module provisions no user home on first login, so no unit carries a setup
+  condition, start timeout, or completion marker;
+- the third-party repository is installed by URL, its signing key fingerprint is
+  pinned, and the definition is removed again before the layer commits;
+- the greeter seed is TOML that names the last session, is installed for the
+  greetd account, and is only created when it is missing, so a session chosen at
+  the login screen survives; the build rewrites any template the greeter package
+  baked at the seed path, so the seed applies on first boot;
 - every binding in the module names an absolute unit path;
 - in the image: every unit the image ships outside a package, and every unit its
   own user preset enables, passes `systemd-analyze verify`; every binding
-  resolves; the greeter command and a session entry name executables; and
-  first-login setup is gated on an executable condition, ordered before the
-  session, bounded by a start timeout, and marks completion.
+  resolves; the greeter command and a session entry name executables; the greeter
+  account exists; every preset-enabled unit installs into a session target
+  the image carries; and every baked target of an image-owned tmpfiles `C` rule
+  equals its source, so a template cannot shadow a seed.
 
 A swap that breaks one of those reds the suite, which is the point: the
 assertions describe what a desktop has to do, not which desktop is installed.
